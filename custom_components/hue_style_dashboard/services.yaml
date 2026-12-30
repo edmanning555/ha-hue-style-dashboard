@@ -1,0 +1,43 @@
+sync_dashboard:
+  name: Sync Hue-Style Lighting Dashboard
+  description: Re-discovers all Hue rooms, bulbs, scenes, switches, and Bridge automations and updates the dashboard.
+  fields:
+    url_path:
+      name: Dashboard URL path
+      description: Optional dashboard URL path if multiple Hue-Style Lighting Dashboard entries exist.
+      selector:
+        text:
+
+toggle_room:
+  name: Toggle room and extra lights
+  description: Turns a room group and any attached non-Hue lights off if any is on, or all on if all are off.
+  fields:
+    room_entity:
+      name: Room light entity
+      required: true
+      selector:
+        entity:
+          domain: light
+    extra_entities:
+      name: Extra light/switch entities
+      required: false
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - light
+            - switch
+
+toggle_all:
+  name: Toggle all Home lights
+  description: Turns all discovered rooms and extra lights off if any is on, or all on if all are off.
+  fields:
+    entities:
+      name: Entities
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - light
+            - switch

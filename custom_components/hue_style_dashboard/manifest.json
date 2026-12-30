@@ -1,0 +1,18 @@
+{
+  "domain": "hue_style_dashboard",
+  "name": "Hue-Style Lighting Dashboard",
+  "after_dependencies": [
+    "frontend",
+    "hue",
+    "lovelace"
+  ],
+  "codeowners": [
+    "@edmanning555"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/edmanning555/ha-hue-style-dashboard",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/edmanning555/ha-hue-style-dashboard/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

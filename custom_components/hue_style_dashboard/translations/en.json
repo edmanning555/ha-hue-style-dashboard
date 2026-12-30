@@ -1,0 +1,53 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Hue-Style Lighting Dashboard",
+        "description": "Creates an unofficial, auto-discovering Hue-inspired Lovelace dashboard from your Home Assistant rooms, lights, scenes, switches, and Bridge automations.",
+        "data": {
+          "url_path": "Dashboard URL path",
+          "title": "Sidebar title",
+          "icon": "Sidebar icon",
+          "hide_header": "Hide Home Assistant top bar (requires external kiosk-mode card)",
+          "auto_sync": "Auto-sync when devices, entities, or areas change",
+          "status_bar_min_px": "Mobile status bar clearance (px)",
+          "room_top_spacer_px": "Room header spacer height (px)",
+          "overrides_path": "Optional YAML overrides file path (e.g. /config/hue_dashboard_config.yaml)",
+          "wordmark_font": "Header wordmark font stack",
+          "body_font": "Card body font stack"
+        }
+      }
+    },
+    "error": {
+      "invalid_url_path": "Use lowercase letters, numbers, hyphens, or underscores only (e.g. hue-style)."
+    },
+    "abort": {
+      "already_configured": "A Hue-Style Lighting Dashboard with this URL path is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure Hue-Style Lighting Dashboard",
+        "description": "Update dashboard appearance, spacing, auto-sync, or optional YAML overrides file. Saving immediately re-syncs the dashboard.",
+        "data": {
+          "title": "Sidebar title",
+          "icon": "Sidebar icon",
+          "hide_header": "Hide Home Assistant top bar (requires external kiosk-mode card)",
+          "auto_sync": "Auto-sync when devices, entities, or areas change",
+          "status_bar_min_px": "Mobile status bar clearance (px)",
+          "room_top_spacer_px": "Room header spacer height (px)",
+          "overrides_path": "Optional YAML overrides file path (e.g. /config/hue_dashboard_config.yaml)",
+          "wordmark_font": "Header wordmark font stack",
+          "body_font": "Card body font stack"
+        }
+      }
+    }
+  },
+  "issues": {
+    "missing_frontend_resources": {
+      "title": "Missing external frontend cards for Hue-Style Lighting Dashboard",
+      "description": "Install the following third-party Lovelace cards separately (via HACS or locally in /config/www/community/) so the dashboard renders properly: {missing}"
+    }
+  }
+}

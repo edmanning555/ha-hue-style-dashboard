@@ -1,0 +1,54 @@
+# Optional overrides for Hue-Style Lighting Dashboard.
+# Pure auto-discovery works out of the box without this file.
+# To customize room ordering, icons, extra non-Hue plugs, or routine labels,
+# copy this file to /config/hue_dashboard_config.yaml and set its path in the integration Options.
+
+# Optional preferred ordering of Hue room light group entities on the Home screen.
+room_order:
+  - light.living_room
+  - light.kitchen
+  - light.bedroom
+
+# Optional slug & icon overrides per room group entity.
+room_overrides:
+  light.living_room:
+    slug: living
+    icon: mdi:sofa
+
+# Optional display name & fixture icon overrides per individual light entity.
+light_overrides:
+  light.living_room_lamp:
+    name: Floor Lamp
+    icon: mdi:lamp
+
+# Optional non-Hue lights or smart plugs to include inside a room's LIGHTS row.
+# These are automatically tied into the room and whole-home toggles via hue_style_dashboard.toggle_room / toggle_all.
+extra_room_lights:
+  light.living_room:
+    - entity: switch.fairy_lights
+      name: Fairy Lights
+      icon: mdi:string-lights
+
+# Optional switch -> room mapping (only needed when a switch has no Home Assistant area assigned).
+switch_room_overrides:
+  "Hue dimmer switch 1": light.living_room
+
+# Optional display ordering of device names on the Switches tab.
+switch_tab_order:
+  - "Hue dimmer switch 1"
+
+# Optional custom toggle overrides (only needed if you prefer a custom HA script over built-in toggle_room / toggle_all).
+# toggle_overrides:
+#   light.living_room:
+#     extra_entities:
+#       - switch.fairy_lights
+#     script: script.my_custom_toggle
+
+# Optional label/subtitle/icon/room overrides for Hue Bridge automations (switch.automation_*).
+automation_overrides:
+  switch.automation_wake_up:
+    title: "07:30 • Wake up"
+    subtitle: "Mon–Fri"
+    icon: mdi:weather-sunset-up
+    room: light.bedroom
+    order: 10
