@@ -428,59 +428,10 @@ class HueDashboardBuilder:
 
     def _make_draggable_slider(self, entity_id: str) -> dict[str, Any]:
         return {
-            "type": "custom:mushroom-light-card",
+            "type": "custom:hue-style-brightness-slider",
             "entity": entity_id,
-            "show_brightness_control": True,
-            "use_light_color": False,
-            "fill_container": True,
-            "tap_action": {"action": "none"},
-            "hold_action": {"action": "none"},
-            "double_tap_action": {"action": "none"},
-            "card_mod": {
-                "style": {
-                    ".": f"""
-                      ha-card {{
-                        background: transparent !important; border: none !important; box-shadow: none !important;
-                        padding: 0px !important; margin: 0px !important; width: 100% !important; box-sizing: border-box !important;
-                        --control-height: 24px; --control-border-radius: 999px; --spacing: 0px; --mush-spacing: 0px;
-                        --hue-knob-opacity: {{{{ '1' if is_state('{entity_id}', 'on') else '0' }}}};
-                        --hue-track-bg: {{{{ 'rgba(0, 0, 0, 0.28)' if is_state('{entity_id}', 'on') else 'rgba(255, 255, 255, 0.09)' }}}};
-                        --hue-track-active: {{{{ 'linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.48) 55%, rgba(255, 255, 255, 0.90) 100%)' if is_state('{entity_id}', 'on') else 'transparent' }}}};
-                      }}
-                      mushroom-state-item {{ display: none !important; }}
-                      .actions {{ padding: 0px !important; margin: 0px !important; gap: 0px !important; }}
-                      mushroom-light-brightness-control {{
-                        --slider-color: rgba(255, 255, 255, 0.60) !important;
-                        --slider-bg-color: rgba(0, 0, 0, 0.28) !important;
-                        --slider-outline-color: transparent !important;
-                        width: 100% !important;
-                      }}
-                    """,
-                    "mushroom-light-brightness-control$": """
-                      mushroom-slider {
-                        --main-color: rgba(255, 255, 255, 0.60) !important;
-                        --bg-color: rgba(0, 0, 0, 0.28) !important;
-                        --slider-outline-color: transparent !important;
-                        height: 24px !important; width: 100% !important; display: block !important; overflow: visible !important;
-                      }
-                    """,
-                    "mushroom-light-brightness-control$ mushroom-slider$": """
-                      .container { width: 100% !important; height: 24px !important; display: flex !important; align-items: center !important; overflow: visible !important; }
-                      .slider { position: relative !important; height: 8px !important; width: 100% !important; border-radius: 999px !important; margin: 0 !important; background: transparent !important; overflow: visible !important; }
-                      .slider-track-background { background: var(--hue-track-bg, rgba(255, 255, 255, 0.09)) !important; border-radius: 999px !important; height: 8px !important; opacity: 1 !important; }
-                      .slider-track-active { width: calc(var(--value, 0) * 100%) !important; transform: none !important; background: var(--hue-track-active, linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.48) 55%, rgba(255, 255, 255, 0.90) 100%)) !important; border-radius: 999px !important; height: 8px !important; opacity: 1 !important; }
-                      .slider-track-indicator { display: none !important; }
-                      .slider::after {
-                        content: "" !important; position: absolute !important; z-index: 3 !important;
-                        left: clamp(0px, calc(var(--value, 0) * 100% - 8px), calc(100% - 16px)) !important;
-                        top: 50% !important; transform: translateY(-50%) !important;
-                        width: 16px !important; height: 16px !important; border-radius: 50% !important;
-                        background: #ffffff !important; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.40) !important;
-                        pointer-events: none !important; opacity: var(--hue-knob-opacity, 1) !important; transition: opacity 0.15s ease !important;
-                      }
-                    """,
-                }
-            },
+            "throttle_ms": 150,
+            "transition": 0.1,
         }
 
     def _make_room_card(self, room: dict[str, Any]) -> dict[str, Any]:

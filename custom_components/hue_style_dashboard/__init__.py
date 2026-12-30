@@ -11,6 +11,7 @@ import voluptuous as vol
 import yaml
 
 from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import (
     CONF_ALLOW_SINGLE_WORD,
     CONF_ICON,
@@ -61,6 +62,8 @@ from .const import (
     SERVICE_SYNC_DASHBOARD,
     SERVICE_TOGGLE_ALL,
     SERVICE_TOGGLE_ROOM,
+    SLIDER_JS_URL,
+    SLIDER_JS_VERSION,
     SYNC_DEBOUNCE_SECONDS,
 )
 from .dashboard import HueDashboardBuilder
@@ -288,8 +291,22 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def _async_register_frontend_module(hass: HomeAssistant) -> None:
+    """Serve and register the built-in live brightness slider JS module once."""
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    if domain_data.get("_frontend_registered"):
+        return
+    js_path = Path(__file__).parent / "frontend" / "hue-style-slider.js"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(SLIDER_JS_URL, str(js_path), cache_headers=False)]
+    )
+    frontend.add_extra_js_url(hass, f"{SLIDER_JS_URL}?v={SLIDER_JS_VERSION}")
+    domain_data["_frontend_registered"] = True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Hue-Style Lighting Dashboard from a config entry."""
+    await _async_register_frontend_module(hass)
     _register_services(hass)
 
     options = {**entry.data, **entry.options}
@@ -352,11 +369,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a Hue-Style Lighting Dashboard config entry."""
-    cleanup = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    entries_data = hass.data.get(DOMAIN, {})
+    cleanup = entries_data.pop(entry.entry_id, None)
     if cleanup is not None:
         cleanup()
 
-    if not hass.data.get(DOMAIN):
+    if not any(k != "_frontend_registered" for k in entries_data):
         for service in (SERVICE_SYNC_DASHBOARD, SERVICE_TOGGLE_ROOM, SERVICE_TOGGLE_ALL):
             if hass.services.has_service(DOMAIN, service):
                 hass.services.async_remove(DOMAIN, service)

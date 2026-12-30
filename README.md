@@ -13,7 +13,7 @@ Install via HACS, add the integration from **Settings → Devices & Services**, 
 - **Zero-config UI setup:** Add via Home Assistant's UI Config Flow (no Long-Lived Access Tokens, `.env` files, or `shell_command` glue).
 - **Live auto-sync:** Listens to Home Assistant's device, entity, and area registries (with a 15-second debounce) so newly added rooms, bulbs, scenes, switches, or routines appear automatically.
 - **Dynamic room & bulb gradients:** Continuous Kelvin colour-temperature ramp (`2000K`–`6500K`), multi-colour room gradients when bulbs in a room are set to different colours, and brightness-weighted shading.
-- **Draggable room dimmer sliders:** Smooth inline brightness bars with gradient fill and live knob tracking.
+- **Live-updating room dimmer sliders:** Built-in custom slider element that streams throttled brightness updates (`~150ms`, `0.1s` transition) to your lights *while* you drag, with gradient fill and live knob tracking.
 - **Scenes & dynamic animations:** 2-row horizontally scrollable `MY SCENES` carousel with Play/Stop toggling for dynamic scenes (`hue.activate_scene`).
 - **Switch & battery cards:** Displays accessory icons, last-press timestamps, and colour-coded battery indicators across both room views and the dedicated `Switches` tab.
 - **Non-Hue smart plugs & lights:** Attach any non-Hue `switch.*` or `light.*` entity into a room via optional YAML overrides — built-in `hue_style_dashboard.toggle_room` and `hue_style_dashboard.toggle_all` services automatically keep room and whole-home switches in sync.
@@ -27,9 +27,8 @@ This integration **does not bundle** third-party frontend cards or icon packs. I
 
 ### Required External Cards
 1. [`button-card`](https://github.com/custom-cards/button-card) (v7+)
-2. [`lovelace-mushroom`](https://github.com/piitaya/lovelace-mushroom) (v5+)
-3. [`lovelace-card-mod`](https://github.com/thomasloven/lovelace-card-mod) (v4+)
-4. [`kiosk-mode`](https://github.com/NemesisRE/kiosk-mode) (v16+) — only needed if **Hide Home Assistant top bar** is enabled
+2. [`lovelace-card-mod`](https://github.com/thomasloven/lovelace-card-mod) (v4+)
+3. [`kiosk-mode`](https://github.com/NemesisRE/kiosk-mode) (v16+) — only needed if **Hide Home Assistant top bar** is enabled
 
 *(If any required external card is missing, the integration creates a friendly Home Assistant Repair notice listing which ones to install.)*
 
