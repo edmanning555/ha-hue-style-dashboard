@@ -88,8 +88,8 @@ class HueDashboardBuilder:
 
         self.room_order: list[str] = list(cfg.get("room_order") or [])
         self.room_overrides: dict[str, dict[str, Any]] = dict(cfg.get("room_overrides") or {})
-        self.light_overrides: dict[str, tuple[str, str]] = {
-            eid: (v["name"], v["icon"]) if isinstance(v, dict) else tuple(v)
+        self.light_overrides: dict[str, tuple[str | None, str | None]] = {
+            eid: (v.get("name"), v.get("icon")) if isinstance(v, dict) else tuple(v)
             for eid, v in (cfg.get("light_overrides") or {}).items()
         }
         self.extra_room_lights: dict[str, list[tuple[str, str, str]]] = {
@@ -414,16 +414,16 @@ class HueDashboardBuilder:
                         "custom_fields": {
                             "pill": """[[[
                               const on = entity && entity.state === 'on';
-                              const bg = on ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.18)';
+                              const bg = on ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.18)';
                               const left = on ? '25px' : '3px';
                               return `<div style="position:relative;width:52px;height:28px;border-radius:999px;background:${bg};transition:background 0.28s cubic-bezier(0.4, 0, 0.2, 1);">
-                                <div style="position:absolute;top:3px;left:${left};width:22px;height:22px;border-radius:50%;background:#ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.38);transition:left 0.28s cubic-bezier(0.4, 0, 0.2, 1);"></div>
+                                <div style="position:absolute;top:3px;left:${left};width:22px;height:22px;border-radius:50%;background:#ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.32);transition:left 0.28s cubic-bezier(0.4, 0, 0.2, 1);"></div>
                               </div>`;
                             ]]]"""
                         },
                         "styles": {
                             "card": [
-                                {"background": "rgba(0,0,0,0.14)"}, {"border": "none"}, {"border-top": "1px solid rgba(255,255,255,0.06)"},
+                                {"background": "rgba(0,0,0,0.04)"}, {"border": "none"}, {"border-top": "1px solid rgba(255,255,255,0.12)"},
                                 {"box-shadow": "none"}, {"border-radius": "0 0 12px 12px"}, {"padding": "0px"},
                                 {"width": "100%"}, {"height": "46px"}, {"display": "flex"}, {"align-items": "center"}, {"justify-content": "center"},
                             ],
@@ -441,13 +441,13 @@ class HueDashboardBuilder:
                     {"--hue-on": HUE_ON_OPACITY_JS},
                     {"background-repeat": "no-repeat"}, {"background-clip": "border-box"},
                     {"border": "none"}, {"box-shadow": HUE_SHADOW_JS}, {"border-radius": "12px"},
-                    {"padding": "14px 0px 0px 0px"}, {"height": "154px"}, {"width": "100%"}, {"box-sizing": "border-box"}, {"overflow": "hidden"},
+                    {"padding": "16px 0px 0px 0px"}, {"height": "154px"}, {"width": "100%"}, {"box-sizing": "border-box"}, {"overflow": "hidden"},
                 ],
-                "grid": [{"grid-template-areas": '"i" "n" "pct" "toggle_bar"'}, {"grid-template-rows": "34px 1fr 14px 46px"}, {"justify-items": "center"}, {"align-items": "center"}, {"row-gap": "2px"}],
+                "grid": [{"grid-template-areas": '"i" "n" "pct" "spacer" "toggle_bar"'}, {"grid-template-rows": "34px auto auto 1fr 46px"}, {"justify-items": "center"}, {"align-items": "start"}, {"row-gap": "2px"}],
                 "icon": [{"color": "[[[ if (entity && entity.state === 'unavailable') return 'rgba(255,255,255,0.38)'; " + LIGHT_FG_JS[3:] }, {"transition": "color 0.35s ease"}, {"width": "28px"}, {"height": "28px"}],
-                "name": [{"color": LIGHT_FG_JS}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "11.5px"}, {"font-weight": "500"}, {"white-space": "normal"}, {"line-height": "1.2"}, {"text-align": "center"}, {"padding": "0 6px"}],
+                "name": [{"color": LIGHT_FG_JS}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "12px"}, {"font-weight": "500"}, {"white-space": "normal"}, {"line-height": "1.2"}, {"text-align": "center"}, {"padding": "2px 6px 0 6px"}],
                 "custom_fields": {
-                    "pct": [{"color": LIGHT_SUB_FG_JS}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "10.5px"}, {"font-weight": "500"}, {"align-self": "end"}, {"padding-bottom": "4px"}],
+                    "pct": [{"color": LIGHT_SUB_FG_JS}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "10.5px"}, {"font-weight": "500"}, {"line-height": "1.1"}, {"text-align": "center"}],
                     "toggle_bar": [{"width": "100%"}, {"align-self": "end"}],
                 },
             },
@@ -659,9 +659,11 @@ class HueDashboardBuilder:
         member_ids = [e for e, _, _ in room["lights"]]
         light_members = [e for e in member_ids if e.startswith("light.")]
         extra_on, tap_action = self._room_toggle_action(room["entity"])
+        header_fg_js = make_room_fg_js(member_ids)
+        header_btn_bg_js = header_fg_js.replace("return lum > 185 ? '#1b1b1d' : '#ffffff';", "return lum > 185 ? 'rgba(0,0,0,0.08)' : 'rgba(0,0,0,0.22)';").replace("return '#ffffff';", "return 'rgba(255,255,255,0.08)';")
         toggle_card = self._make_pill_toggle(
             room["entity"],
-            on_color="rgba(0,0,0,0.28)",
+            on_color="rgba(0,0,0,0.24)",
             off_color="rgba(255,255,255,0.20)",
             size="normal",
             extra_on_entities=extra_on,
@@ -679,20 +681,33 @@ class HueDashboardBuilder:
             "custom_fields": {
                 "back": {
                     "card": {
-                        "type": "custom:button-card", "icon": "mdi:arrow-left", "show_name": False,
+                        "type": "custom:button-card",
+                        "entity": room["entity"],
+                        "triggers_update": [room["entity"]] + member_ids,
+                        "icon": "mdi:arrow-left",
+                        "show_name": False,
                         "tap_action": {"action": "navigate", "navigation_path": f"/{self.url_path}/home"},
-                        "styles": {"card": [{"background": "rgba(0,0,0,0.22)"}, {"border-radius": "50%"}, {"width": "38px"}, {"height": "38px"}, {"border": "none"}, {"box-shadow": "none"}], "icon": [{"color": "#ffffff"}, {"width": "20px"}]},
+                        "styles": {
+                            "card": [{"background": header_btn_bg_js}, {"transition": "background 0.35s ease"}, {"border-radius": "50%"}, {"width": "38px"}, {"height": "38px"}, {"border": "none"}, {"box-shadow": "none"}],
+                            "icon": [{"color": header_fg_js}, {"transition": "color 0.35s ease"}, {"width": "20px"}],
+                        },
                     }
                 },
                 "more": {
                     "card": {
-                        "type": "custom:button-card", "entity": room["entity"], "icon": "mdi:dots-horizontal", "show_name": False,
+                        "type": "custom:button-card",
+                        "entity": room["entity"],
+                        "triggers_update": [room["entity"]] + member_ids,
+                        "icon": "mdi:dots-horizontal",
+                        "show_name": False,
                         "tap_action": {"action": "more-info"},
-                        "styles": {"card": [{"background": "rgba(0,0,0,0.22)"}, {"border-radius": "50%"}, {"width": "38px"}, {"height": "38px"}, {"border": "none"}, {"box-shadow": "none"}], "icon": [{"color": "#ffffff"}, {"width": "20px"}]},
+                        "styles": {
+                            "card": [{"background": header_btn_bg_js}, {"transition": "background 0.35s ease"}, {"border-radius": "50%"}, {"width": "38px"}, {"height": "38px"}, {"border": "none"}, {"box-shadow": "none"}],
+                            "icon": [{"color": header_fg_js}, {"transition": "color 0.35s ease"}, {"width": "20px"}],
+                        },
                     }
                 },
                 "toggle": {"card": toggle_card},
-                "sub": "[[[ if (!entity || entity.state !== 'on') return ''; const anyDyn = " + json.dumps(member_ids) + ".some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette'); return anyDyn ? 'Dynamics' : ''; ]]]",
                 "slider": {"card": self._make_draggable_slider(room["entity"], members=light_members)},
             },
             "styles": {
@@ -705,11 +720,10 @@ class HueDashboardBuilder:
                     {"padding": f"calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px), {self.status_bar_min_px}px) + 12px) 16px 14px 16px"},
                     {"margin": "0px"}, {"width": "100%"}, {"max-width": "none"}, {"box-sizing": "border-box"}, {"overflow": "hidden"},
                 ],
-                "grid": [{"grid-template-areas": '"back n more toggle" "back sub more toggle" "slider slider slider slider"'}, {"grid-template-columns": "48px 1fr 44px 56px"}, {"grid-template-rows": "38px auto 26px"}, {"align-items": "center"}, {"row-gap": "6px"}],
-                "name": [{"color": make_room_fg_js(member_ids)}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "17px"}, {"font-weight": "600"}, {"justify-self": "start"}, {"padding-left": "6px"}],
+                "grid": [{"grid-template-areas": '"back n more toggle" "slider slider slider slider"'}, {"grid-template-columns": "48px 1fr 44px 56px"}, {"grid-template-rows": "38px 26px"}, {"align-items": "center"}, {"row-gap": "8px"}],
+                "name": [{"color": header_fg_js}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "17px"}, {"font-weight": "600"}, {"justify-self": "start"}, {"padding-left": "6px"}],
                 "custom_fields": {
                     "back": [{"justify-self": "start"}], "more": [{"justify-self": "end"}],
-                    "sub": [{"color": "rgba(255,255,255,0.85)"}, {"font-family": self.body_font}, {"font-size": "11px"}, {"font-weight": "500"}, {"justify-self": "start"}, {"padding-left": "6px"}, {"margin-top": "-6px"}],
                     "toggle": [{"justify-self": "end"}], "slider": [{"width": "100%"}, {"overflow": "visible"}],
                 },
             },
@@ -958,11 +972,14 @@ class HueDashboardBuilder:
 
             lights: list[tuple[str, str, str]] = []
             for m in member_eids:
-                if m in self.light_overrides:
-                    lbl, ico = self.light_overrides[m]
-                else:
-                    lbl = state_map[m].attributes.get("friendly_name", m)
-                    ico = icon_for_light_archetype(self.bridge_meta.light_archetypes.get(m), self.use_hue_icons) or guess_light_icon(lbl, self.use_hue_icons)
+                default_lbl = state_map[m].attributes.get("friendly_name", m)
+                ov_lbl, ov_ico = self.light_overrides.get(m, (None, None))
+                lbl = ov_lbl or default_lbl
+                ico = (
+                    ov_ico
+                    or icon_for_light_archetype(self.bridge_meta.light_archetypes.get(m), self.use_hue_icons)
+                    or guess_light_icon(lbl, self.use_hue_icons)
+                )
                 lights.append((m, lbl, ico))
             for extra in self.extra_room_lights.get(eid, []):
                 if extra[0] in state_map:
@@ -1019,11 +1036,14 @@ class HueDashboardBuilder:
                     ]
                 z_lights: list[tuple[str, str, str]] = []
                 for m in member_eids:
-                    if m in self.light_overrides:
-                        lbl, ico = self.light_overrides[m]
-                    else:
-                        lbl = state_map[m].attributes.get("friendly_name", m)
-                        ico = icon_for_light_archetype(self.bridge_meta.light_archetypes.get(m), self.use_hue_icons) or guess_light_icon(lbl, self.use_hue_icons)
+                    default_lbl = state_map[m].attributes.get("friendly_name", m)
+                    ov_lbl, ov_ico = self.light_overrides.get(m, (None, None))
+                    lbl = ov_lbl or default_lbl
+                    ico = (
+                        ov_ico
+                        or icon_for_light_archetype(self.bridge_meta.light_archetypes.get(m), self.use_hue_icons)
+                        or guess_light_icon(lbl, self.use_hue_icons)
+                    )
                     z_lights.append((m, lbl, ico))
                 zone = {
                     "slug": slug,

@@ -52,12 +52,16 @@ LIGHT_ARCHETYPE_ICONS: dict[str, tuple[str, str]] = {
     "ceiling_horizontal": ("hue:ceiling-round", "mdi:ceiling-light"),
     "ceiling_tube": ("hue:ceiling-round", "mdi:ceiling-light"),
     "rec_ceiling": ("hue:recessed-ceiling", "mdi:ceiling-light"),
+    "recessed_ceiling": ("hue:recessed-ceiling", "mdi:ceiling-light"),
+    "single_spot": ("hue:single-spot", "mdi:spotlight"),
+    "ground_spot": ("hue:floor-spot", "mdi:spotlight-beam"),
     "spot_bulb": ("hue:bulb-spot", "mdi:spotlight"),
     "flood_bulb": ("hue:bulb-flood", "mdi:spotlight-beam"),
     "pendant_round": ("hue:pendant-round", "mdi:ceiling-light-outline"),
     "pendant_long": ("hue:pendant-long", "mdi:ceiling-light-outline"),
-    "table_shade": ("hue:desk-lamp", "mdi:lamp"),
+    "table_shade": ("hue:table-shade", "mdi:lamp"),
     "table_wash": ("hue:desk-lamp", "mdi:lamp"),
+    "flexible_lamp": ("hue:desk-lamp", "mdi:desk-lamp"),
     "floor_shade": ("hue:floor-shade", "mdi:floor-lamp"),
     "floor_lantern": ("hue:floor-lantern", "mdi:floor-lamp"),
     "wall_lantern": ("hue:wall-lantern", "mdi:wall-sconce"),
@@ -358,11 +362,11 @@ HUE_COLOR_HELPERS_JS = """
 
 
 def make_room_on_js(member_entities: list[str] | None = None) -> str:
-    """Return '1' if any member light is on (avoiding Hue grouped_light's ~1s debounce lag), else '0'."""
-    light_members = [e for e in (member_entities or []) if e.startswith("light.")]
-    if not light_members:
+    """Return '1' if any member light or attached switch is on (avoiding Hue grouped_light's ~1s lag), else '0'."""
+    members = list(member_entities or [])
+    if not members:
         return HUE_ON_OPACITY_JS
-    members_json = json.dumps(light_members)
+    members_json = json.dumps(members)
     return f"[[[ return {members_json}.some((id) => states[id] && states[id].state === 'on') ? '1' : '0'; ]]]"
 
 
@@ -373,20 +377,21 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
   window._hueLastBg = window._hueLastBg || {{}};
   window._hueMultiHold = window._hueMultiHold || {{}};
   const memberIds = {members_json};
-  const lightMembers = memberIds.filter((id) => id.startsWith('light.'));
-  const isOn = lightMembers.length > 0
-    ? lightMembers.some((id) => states[id] && states[id].state === 'on')
+  const isOn = memberIds.length > 0
+    ? memberIds.some((id) => states[id] && states[id].state === 'on')
     : Boolean(entity && entity.state === 'on');
   if (!isOn) {{
     if (entity) delete window._hueMultiHold[entity.entity_id];
     return (entity && window._hueLastBg[entity.entity_id]) || 'transparent';
   }}
   {HUE_COLOR_HELPERS_JS}
+  const anyLightOn = memberIds.some((id) => id.startsWith('light.') && states[id] && states[id].state === 'on');
+  const switchOnlyOn = memberIds.length > 0 && !anyLightOn;
   const onMembers = memberIds
     .map((id) => states[id])
     .filter((s) => s && s.state === 'on' && (s.attributes.rgb_color || s.attributes.color_temp_kelvin != null));
 
-  let avgBr = entity && entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
+  let avgBr = (!switchOnlyOn && entity && entity.attributes.brightness != null) ? entity.attributes.brightness / 255 : 0.85;
   if (onMembers.length > 0) {{
     const sumBr = onMembers.reduce((acc, s) => acc + (s.attributes.brightness != null ? s.attributes.brightness / 255 : 0.85), 0);
     avgBr = sumBr / onMembers.length;
@@ -401,7 +406,14 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
 
   let grad = null;
   let fgSample = null;
-  if (onMembers.length >= 2) {{
+  if (switchOnlyOn) {{
+    // Non-Hue smart plug/switch (e.g. Fairy Lights) is the only thing on in the room -> neutral white glow.
+    const rgb = [216, 213, 206];
+    const top = sc([Math.min(255, Math.round(rgb[0] + (255 - rgb[0]) * 0.08)), Math.min(255, Math.round(rgb[1] + (255 - rgb[1]) * 0.08)), Math.min(255, Math.round(rgb[2] + (255 - rgb[2]) * 0.08))]);
+    const mid = sc([Math.round(rgb[0] * 0.74), Math.round(rgb[1] * 0.74), Math.round(rgb[2] * 0.74)]);
+    const bot = sc([Math.round(rgb[0] * 0.48), Math.round(rgb[1] * 0.48), Math.round(rgb[2] * 0.48)]);
+    grad = `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+  }} else if (onMembers.length >= 2) {{
     const cols = onMembers.map(rawRGB);
     let maxD = 0;
     for (let i = 0; i < cols.length; i++) {{
@@ -428,7 +440,7 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
     }}
   }}
 
-  if (!grad && entity && isCTEntity(entity)) {{
+  if (!grad && !switchOnlyOn && entity && isCTEntity(entity)) {{
     const [top, mid, bot] = kelvinTriple(entity.attributes.color_temp_kelvin);
     grad = `linear-gradient(180deg, ${{rgbCss(sc(top))}} 0%, ${{rgbCss(sc(mid))}} 52%, ${{rgbCss(sc(bot))}} 100%)`;
   }}
@@ -437,8 +449,8 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
     const src = onMembers[0] || entity;
     const rgb = (src && src.attributes.rgb_color) || (entity && entity.entity_id.startsWith('switch.') ? [216, 213, 206] : [255, 161, 40]);
     const top = sc([Math.min(255, Math.round(rgb[0] + (255 - rgb[0]) * 0.08)), Math.min(255, Math.round(rgb[1] + (255 - rgb[1]) * 0.08)), Math.min(255, Math.round(rgb[2] + (255 - rgb[2]) * 0.08))]);
-    const mid = sc([Math.round(rgb[0] * 0.62), Math.round(rgb[1] * 0.62), Math.round(rgb[2] * 0.62)]);
-    const bot = sc([Math.round(rgb[0] * 0.30), Math.round(rgb[1] * 0.30), Math.round(rgb[2] * 0.30)]);
+    const mid = sc([Math.round(rgb[0] * 0.74), Math.round(rgb[1] * 0.74), Math.round(rgb[2] * 0.74)]);
+    const bot = sc([Math.round(rgb[0] * 0.48), Math.round(rgb[1] * 0.48), Math.round(rgb[2] * 0.48)]);
     grad = `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
   }}
 
@@ -478,17 +490,18 @@ def make_room_fg_js(member_entities: list[str] | None = None) -> str:
     members_json = json.dumps(member_entities or [])
     return f"""[[[
   const memberIds = {members_json};
-  const lightMembers = memberIds.filter((id) => id.startsWith('light.'));
-  const isOn = lightMembers.length > 0
-    ? lightMembers.some((id) => states[id] && states[id].state === 'on')
+  const isOn = memberIds.length > 0
+    ? memberIds.some((id) => states[id] && states[id].state === 'on')
     : Boolean(entity && entity.state === 'on');
   if (!isOn) return '#ffffff';
   {HUE_COLOR_HELPERS_JS}
+  const anyLightOn = memberIds.some((id) => id.startsWith('light.') && states[id] && states[id].state === 'on');
+  const switchOnlyOn = memberIds.length > 0 && !anyLightOn;
   const onMembers = memberIds
     .map((id) => states[id])
     .filter((s) => s && s.state === 'on' && (s.attributes.rgb_color || s.attributes.color_temp_kelvin != null));
 
-  let avgBr = entity && entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
+  let avgBr = (!switchOnlyOn && entity && entity.attributes.brightness != null) ? entity.attributes.brightness / 255 : 0.85;
   if (onMembers.length > 0) {{
     const sumBr = onMembers.reduce((acc, s) => acc + (s.attributes.brightness != null ? s.attributes.brightness / 255 : 0.85), 0);
     avgBr = sumBr / onMembers.length;
@@ -497,7 +510,9 @@ def make_room_fg_js(member_entities: list[str] | None = None) -> str:
   const scale = 0.86 + 0.14 * brCurve;
 
   let sampleRgb = null;
-  if (onMembers.length >= 2) {{
+  if (switchOnlyOn) {{
+    sampleRgb = [216, 213, 206];
+  }} else if (onMembers.length >= 2) {{
     const cols = onMembers.map(rawRGB);
     let maxD = 0;
     for (let i = 0; i < cols.length; i++) {{
@@ -527,22 +542,22 @@ def make_room_fg_js(member_entities: list[str] | None = None) -> str:
 
 LIGHT_FG_JS = """[[[
   if (!entity || entity.state !== 'on') return '#ffffff';
-  const rgb = entity.attributes.rgb_color;
+  const rgb = entity.attributes.rgb_color || (entity.entity_id.startsWith('switch.') ? [216, 213, 206] : null);
   if (!rgb) return '#ffffff';
   const br = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
   const scale = 0.86 + 0.14 * Math.pow(Math.max(0, Math.min(1, br)), 0.65);
   const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * scale;
-  return lum > 205 ? '#1b1b1d' : '#ffffff';
+  return lum > 185 ? '#1b1b1d' : '#ffffff';
 ]]]"""
 
 LIGHT_SUB_FG_JS = """[[[
   if (!entity || entity.state !== 'on') return 'rgba(255,255,255,0.62)';
-  const rgb = entity.attributes.rgb_color;
+  const rgb = entity.attributes.rgb_color || (entity.entity_id.startsWith('switch.') ? [216, 213, 206] : null);
   if (!rgb) return 'rgba(255,255,255,0.78)';
   const br = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
   const scale = 0.86 + 0.14 * Math.pow(Math.max(0, Math.min(1, br)), 0.65);
   const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * scale;
-  return lum > 205 ? 'rgba(27,27,29,0.72)' : 'rgba(255,255,255,0.78)';
+  return lum > 185 ? 'rgba(27,27,29,0.78)' : 'rgba(255,255,255,0.80)';
 ]]]"""
 
 HUE_GRADIENT_JS = make_hue_gradient_js([])
