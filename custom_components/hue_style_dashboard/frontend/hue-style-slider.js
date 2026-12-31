@@ -30,7 +30,7 @@ const SLIDER_STYLE = `
     border-radius: 999px;
     background: var(--track-bg, rgba(255, 255, 255, 0.09));
     overflow: visible;
-    transition: background 0.15s ease;
+    transition: background 0.42s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .fill {
     position: absolute;
@@ -40,8 +40,9 @@ const SLIDER_STYLE = `
     width: calc(var(--value, 0) * 100%);
     border-radius: 999px;
     background: var(--track-active, transparent);
+    opacity: var(--fill-opacity, 0);
     pointer-events: none;
-    transition: width 0.15s ease-out;
+    transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .knob {
     position: absolute;
@@ -54,7 +55,7 @@ const SLIDER_STYLE = `
     background: #ffffff;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.40);
     opacity: var(--knob-opacity, 0);
-    transition: opacity 0.15s ease, left 0.15s ease-out;
+    transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), left 0.28s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 2;
   }
@@ -79,6 +80,7 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._lastSendTime = 0;
     this._throttleTimer = null;
     this._ignoreExternalUntil = 0;
+    this._sawOnSinceSend = false;
 
     this.shadowRoot.innerHTML = `
       <style>${SLIDER_STYLE}</style>
@@ -118,11 +120,29 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._renderFromState();
   }
 
+  _getRoomState(hass) {
+    const st = hass.states[this._config.entity];
+    const members = Array.isArray(this._config.members) ? this._config.members : [];
+    const onMembers = members
+      .map((id) => hass.states[id])
+      .filter((s) => s && s.state === "on");
+    const isOn = members.length > 0 ? onMembers.length > 0 : Boolean(st && st.state === "on");
+    return { st, onMembers, isOn };
+  }
+
   set hass(hass) {
     this._hass = hass;
-    if (!this._dragging && Date.now() >= this._ignoreExternalUntil) {
-      this._renderFromState();
+    if (this._dragging || !this._config) return;
+    if (Date.now() < this._ignoreExternalUntil) {
+      const { isOn } = this._getRoomState(hass);
+      if (isOn) {
+        this._sawOnSinceSend = true;
+        return;
+      }
+      if (!this._sawOnSinceSend) return;
+      this._ignoreExternalUntil = 0;
     }
+    this._renderFromState();
   }
 
   getCardSize() {
@@ -142,16 +162,31 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this.style.setProperty("--value", String(clamped));
     this.style.setProperty("--knob-opacity", isActive ? "1" : "0");
     this.style.setProperty("--track-bg", isActive ? "rgba(0, 0, 0, 0.28)" : "rgba(255, 255, 255, 0.09)");
-    this.style.setProperty("--track-active", isActive ? ACTIVE_GRADIENT : "transparent");
+    this.style.setProperty("--track-active", ACTIVE_GRADIENT);
+    this.style.setProperty("--fill-opacity", isActive ? "1" : "0");
     this._hitArea.setAttribute("aria-valuenow", String(Math.round(clamped * 100)));
   }
 
   _renderFromState() {
     if (!this._hass || !this._config) return;
-    const st = this._hass.states[this._config.entity];
-    const isOn = Boolean(st && st.state === "on");
-    const br = isOn && st.attributes.brightness != null ? st.attributes.brightness / 255 : 0;
-    this._applyVisual(br, isOn);
+    const { st, onMembers, isOn } = this._getRoomState(this._hass);
+    if (!isOn) {
+      // Keep last fill width while fading opacity out so turn-off doesn't shrink awkwardly.
+      this.style.setProperty("--knob-opacity", "0");
+      this.style.setProperty("--fill-opacity", "0");
+      this.style.setProperty("--track-bg", "rgba(255, 255, 255, 0.09)");
+      this._hitArea.setAttribute("aria-valuenow", "0");
+      return;
+    }
+    let br = st && st.attributes.brightness != null ? st.attributes.brightness / 255 : 0;
+    if (onMembers.length > 0) {
+      const sum = onMembers.reduce(
+        (acc, s) => acc + (s.attributes.brightness != null ? s.attributes.brightness / 255 : 0.85),
+        0
+      );
+      br = sum / onMembers.length;
+    }
+    this._applyVisual(br, true);
   }
 
   _send(pct, isFinal = false) {
@@ -162,6 +197,7 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._lastSentPct = pct;
     this._lastSendTime = Date.now();
     this._ignoreExternalUntil = Date.now() + 900;
+    this._sawOnSinceSend = false;
 
     const transitionMs = isFinal ? 100 : this._config.transition_ms;
     if (typeof this._hass.callWS === "function") {

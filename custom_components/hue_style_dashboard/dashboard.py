@@ -39,7 +39,9 @@ from .palettes import (
     DEFAULT_SCENE_STYLE,
     HUE_BORDER_JS,
     HUE_COLOR_HELPERS_JS,
+    HUE_FADE_CARD_MOD,
     HUE_GRADIENT_JS,
+    HUE_ON_OPACITY_JS,
     HUE_SHADOW_JS,
     LIGHT_FG_JS,
     LIGHT_SUB_FG_JS,
@@ -52,6 +54,7 @@ from .palettes import (
     icon_for_room_archetype,
     make_hue_gradient_js,
     make_room_fg_js,
+    make_room_on_js,
     slugify,
 )
 
@@ -144,13 +147,17 @@ class HueDashboardBuilder:
         off_color: str = "rgba(255,255,255,0.20)",
         size: str = "normal",
         extra_on_entities: list[str] | None = None,
+        state_entities: list[str] | None = None,
         tap_action: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         w = "50px" if size == "normal" else "44px"
         h = "28px" if size == "normal" else "24px"
         knob = "22px" if size == "normal" else "18px"
         offset = "24px" if size == "normal" else "22px"
-        check_entities = [entity_id] + (extra_on_entities or [])
+        if state_entities:
+            check_entities = list(dict.fromkeys([*state_entities, *(extra_on_entities or [])]))
+        else:
+            check_entities = [entity_id] + (extra_on_entities or [])
         check_json = json.dumps(check_entities)
         card: dict[str, Any] = {
             "type": "custom:button-card",
@@ -164,8 +171,8 @@ class HueDashboardBuilder:
                   const on = {check_json}.some(e => states[e] && states[e].state === 'on');
                   const bg = on ? '{on_color}' : '{off_color}';
                   const left = on ? '{offset}' : '3px';
-                  return `<div style="position:relative;width:{w};height:{h};border-radius:999px;background:${{bg}};transition:background 0.2s ease;">
-                    <div style="position:absolute;top:3px;left:${{left}};width:{knob};height:{knob};border-radius:50%;background:#ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.35);transition:left 0.2s ease;"></div>
+                  return `<div style="position:relative;width:{w};height:{h};border-radius:999px;background:${{bg}};transition:background 0.28s cubic-bezier(0.4, 0, 0.2, 1);">
+                    <div style="position:absolute;top:3px;left:${{left}};width:{knob};height:{knob};border-radius:50%;background:#ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.35);transition:left 0.28s cubic-bezier(0.4, 0, 0.2, 1);"></div>
                   </div>`;
                 ]]]"""
             },
@@ -178,20 +185,24 @@ class HueDashboardBuilder:
                 "custom_fields": {"pill": [{"display": "flex"}, {"align-items": "center"}]},
             },
         }
-        if extra_on_entities:
-            card["triggers_update"] = check_entities
+        if extra_on_entities or state_entities:
+            card["triggers_update"] = list(dict.fromkeys([entity_id, *check_entities]))
         return card
 
-    def _make_draggable_slider(self, entity_id: str) -> dict[str, Any]:
-        return {
+    def _make_draggable_slider(self, entity_id: str, members: list[str] | None = None) -> dict[str, Any]:
+        cfg: dict[str, Any] = {
             "type": "custom:hue-style-brightness-slider",
             "entity": entity_id,
             "throttle_ms": 150,
             "transition": 0.1,
         }
+        if members:
+            cfg["members"] = members
+        return cfg
 
     def _make_room_card(self, room: dict[str, Any]) -> dict[str, Any]:
         member_ids = [e for e, _, _ in room["lights"]]
+        light_members = [e for e in member_ids if e.startswith("light.")]
         extra_on, tap_action = self._room_toggle_action(room["entity"])
         toggle_card = self._make_pill_toggle(
             room["entity"],
@@ -199,6 +210,7 @@ class HueDashboardBuilder:
             off_color="rgba(255,255,255,0.20)",
             size="normal",
             extra_on_entities=extra_on,
+            state_entities=light_members or None,
             tap_action=tap_action,
         )
         return {
@@ -212,11 +224,13 @@ class HueDashboardBuilder:
             "hold_action": tap_action,
             "custom_fields": {
                 "toggle": {"card": toggle_card},
-                "slider": {"card": self._make_draggable_slider(room["entity"])},
+                "slider": {"card": self._make_draggable_slider(room["entity"], members=light_members)},
             },
             "styles": {
                 "card": [
-                    {"background": make_hue_gradient_js(member_ids)},
+                    {"background": "linear-gradient(180deg, #3c3a37 0%, #343230 100%)"},
+                    {"--hue-bg": make_hue_gradient_js(member_ids)},
+                    {"--hue-on": make_room_on_js(member_ids)},
                     {"background-repeat": "no-repeat"},
                     {"background-clip": "border-box"},
                     {"border": HUE_BORDER_JS},
@@ -224,7 +238,7 @@ class HueDashboardBuilder:
                     {"border-radius": "10px"},
                     {"padding": "16px 14px 10px 14px"},
                     {"margin-bottom": "3px"},
-                    {"overflow": "visible"},
+                    {"overflow": "hidden"},
                 ],
                 "grid": [
                     {"grid-template-areas": '"i n toggle" "slider slider slider"'},
@@ -233,9 +247,9 @@ class HueDashboardBuilder:
                     {"align-items": "center"},
                     {"row-gap": "10px"},
                 ],
-                "icon": [{"color": make_room_fg_js(member_ids)}, {"width": "26px"}, {"height": "26px"}],
+                "icon": [{"color": make_room_fg_js(member_ids)}, {"transition": "color 0.35s ease"}, {"width": "26px"}, {"height": "26px"}],
                 "name": [
-                    {"color": make_room_fg_js(member_ids)}, {"font-family": self.body_font},
+                    {"color": make_room_fg_js(member_ids)}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font},
                     {"font-size": "15px"}, {"font-weight": "500"}, {"justify-self": "start"},
                     {"padding-left": "4px"}, {"letter-spacing": "-0.1px"},
                 ],
@@ -244,6 +258,7 @@ class HueDashboardBuilder:
                     "slider": [{"width": "100%"}, {"overflow": "visible"}],
                 },
             },
+            "card_mod": {"style": HUE_FADE_CARD_MOD},
         }
 
     def _make_section_label(self, text: str) -> dict[str, Any]:
@@ -401,8 +416,8 @@ class HueDashboardBuilder:
                               const on = entity && entity.state === 'on';
                               const bg = on ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.18)';
                               const left = on ? '25px' : '3px';
-                              return `<div style="position:relative;width:52px;height:28px;border-radius:999px;background:${bg};transition:background 0.2s ease;">
-                                <div style="position:absolute;top:3px;left:${left};width:22px;height:22px;border-radius:50%;background:#ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.38);transition:left 0.2s ease;"></div>
+                              return `<div style="position:relative;width:52px;height:28px;border-radius:999px;background:${bg};transition:background 0.28s cubic-bezier(0.4, 0, 0.2, 1);">
+                                <div style="position:absolute;top:3px;left:${left};width:22px;height:22px;border-radius:50%;background:#ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.38);transition:left 0.28s cubic-bezier(0.4, 0, 0.2, 1);"></div>
                               </div>`;
                             ]]]"""
                         },
@@ -421,19 +436,22 @@ class HueDashboardBuilder:
             },
             "styles": {
                 "card": [
-                    {"background": HUE_GRADIENT_JS}, {"background-repeat": "no-repeat"}, {"background-clip": "border-box"},
+                    {"background": "linear-gradient(180deg, #3c3a37 0%, #343230 100%)"},
+                    {"--hue-bg": HUE_GRADIENT_JS},
+                    {"--hue-on": HUE_ON_OPACITY_JS},
+                    {"background-repeat": "no-repeat"}, {"background-clip": "border-box"},
                     {"border": "none"}, {"box-shadow": HUE_SHADOW_JS}, {"border-radius": "12px"},
                     {"padding": "14px 0px 0px 0px"}, {"height": "154px"}, {"width": "100%"}, {"box-sizing": "border-box"}, {"overflow": "hidden"},
                 ],
                 "grid": [{"grid-template-areas": '"i" "n" "pct" "toggle_bar"'}, {"grid-template-rows": "34px 1fr 14px 46px"}, {"justify-items": "center"}, {"align-items": "center"}, {"row-gap": "2px"}],
-                "icon": [{"color": "[[[ if (entity && entity.state === 'unavailable') return 'rgba(255,255,255,0.38)'; " + LIGHT_FG_JS[3:] }, {"width": "28px"}, {"height": "28px"}],
-                "name": [{"color": LIGHT_FG_JS}, {"font-family": self.body_font}, {"font-size": "11.5px"}, {"font-weight": "500"}, {"white-space": "normal"}, {"line-height": "1.2"}, {"text-align": "center"}, {"padding": "0 6px"}],
+                "icon": [{"color": "[[[ if (entity && entity.state === 'unavailable') return 'rgba(255,255,255,0.38)'; " + LIGHT_FG_JS[3:] }, {"transition": "color 0.35s ease"}, {"width": "28px"}, {"height": "28px"}],
+                "name": [{"color": LIGHT_FG_JS}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "11.5px"}, {"font-weight": "500"}, {"white-space": "normal"}, {"line-height": "1.2"}, {"text-align": "center"}, {"padding": "0 6px"}],
                 "custom_fields": {
-                    "pct": [{"color": LIGHT_SUB_FG_JS}, {"font-family": self.body_font}, {"font-size": "10.5px"}, {"font-weight": "500"}, {"align-self": "end"}, {"padding-bottom": "4px"}],
+                    "pct": [{"color": LIGHT_SUB_FG_JS}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "10.5px"}, {"font-weight": "500"}, {"align-self": "end"}, {"padding-bottom": "4px"}],
                     "toggle_bar": [{"width": "100%"}, {"align-self": "end"}],
                 },
             },
-            "card_mod": {"style": ":host { display: block !important; width: 100% !important; max-width: none !important; height: 154px !important; } ha-card { width: 100% !important; max-width: none !important; height: 154px !important; box-sizing: border-box !important; }"},
+            "card_mod": {"style": ":host { display: block !important; width: 100% !important; max-width: none !important; height: 154px !important; } ha-card { width: 100% !important; max-width: none !important; height: 154px !important; box-sizing: border-box !important; }" + HUE_FADE_CARD_MOD},
         }
 
     def _make_control_card(
@@ -639,6 +657,7 @@ class HueDashboardBuilder:
 
     def _make_room_header(self, room: dict[str, Any]) -> dict[str, Any]:
         member_ids = [e for e, _, _ in room["lights"]]
+        light_members = [e for e in member_ids if e.startswith("light.")]
         extra_on, tap_action = self._room_toggle_action(room["entity"])
         toggle_card = self._make_pill_toggle(
             room["entity"],
@@ -646,6 +665,7 @@ class HueDashboardBuilder:
             off_color="rgba(255,255,255,0.20)",
             size="normal",
             extra_on_entities=extra_on,
+            state_entities=light_members or None,
             tap_action=tap_action,
         )
         return {
@@ -673,24 +693,27 @@ class HueDashboardBuilder:
                 },
                 "toggle": {"card": toggle_card},
                 "sub": "[[[ if (!entity || entity.state !== 'on') return ''; const anyDyn = " + json.dumps(member_ids) + ".some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette'); return anyDyn ? 'Dynamics' : ''; ]]]",
-                "slider": {"card": self._make_draggable_slider(room["entity"])},
+                "slider": {"card": self._make_draggable_slider(room["entity"], members=light_members)},
             },
             "styles": {
                 "card": [
-                    {"background": make_hue_gradient_js(member_ids)}, {"background-repeat": "no-repeat"}, {"background-clip": "border-box"},
+                    {"background": "linear-gradient(180deg, #3c3a37 0%, #343230 100%)"},
+                    {"--hue-bg": make_hue_gradient_js(member_ids)},
+                    {"--hue-on": make_room_on_js(member_ids)},
+                    {"background-repeat": "no-repeat"}, {"background-clip": "border-box"},
                     {"border": "none"}, {"box-shadow": "0 6px 18px rgba(0,0,0,0.42)"}, {"border-radius": "0 0 16px 16px"},
                     {"padding": f"calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px), {self.status_bar_min_px}px) + 12px) 16px 14px 16px"},
-                    {"margin": "0px"}, {"width": "100%"}, {"max-width": "none"}, {"box-sizing": "border-box"}, {"overflow": "visible"},
+                    {"margin": "0px"}, {"width": "100%"}, {"max-width": "none"}, {"box-sizing": "border-box"}, {"overflow": "hidden"},
                 ],
                 "grid": [{"grid-template-areas": '"back n more toggle" "back sub more toggle" "slider slider slider slider"'}, {"grid-template-columns": "48px 1fr 44px 56px"}, {"grid-template-rows": "38px auto 26px"}, {"align-items": "center"}, {"row-gap": "6px"}],
-                "name": [{"color": make_room_fg_js(member_ids)}, {"font-family": self.body_font}, {"font-size": "17px"}, {"font-weight": "600"}, {"justify-self": "start"}, {"padding-left": "6px"}],
+                "name": [{"color": make_room_fg_js(member_ids)}, {"transition": "color 0.35s ease"}, {"font-family": self.body_font}, {"font-size": "17px"}, {"font-weight": "600"}, {"justify-self": "start"}, {"padding-left": "6px"}],
                 "custom_fields": {
                     "back": [{"justify-self": "start"}], "more": [{"justify-self": "end"}],
                     "sub": [{"color": "rgba(255,255,255,0.85)"}, {"font-family": self.body_font}, {"font-size": "11px"}, {"font-weight": "500"}, {"justify-self": "start"}, {"padding-left": "6px"}, {"margin-top": "-6px"}],
                     "toggle": [{"justify-self": "end"}], "slider": [{"width": "100%"}, {"overflow": "visible"}],
                 },
             },
-            "card_mod": {"style": f":host {{ position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; height: auto !important; z-index: 40 !important; display: block !important; width: 100% !important; max-width: none !important; margin: 0 !important; }} ha-card {{ width: 100% !important; max-width: none !important; margin: 0 !important; border-radius: 0 0 16px 16px !important; padding-top: calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px), {self.status_bar_min_px}px) + 12px) !important; }}"},
+            "card_mod": {"style": f":host {{ position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; height: auto !important; z-index: 40 !important; display: block !important; width: 100% !important; max-width: none !important; margin: 0 !important; }} ha-card {{ width: 100% !important; max-width: none !important; margin: 0 !important; border-radius: 0 0 16px 16px !important; padding-top: calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px), {self.status_bar_min_px}px) + 12px) !important; }}" + HUE_FADE_CARD_MOD},
         }
 
     def _make_top_spacer(self, height_px: str) -> dict[str, Any]:
