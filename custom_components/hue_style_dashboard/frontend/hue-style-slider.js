@@ -1,7 +1,8 @@
 /**
  * Live-updating Hue-style brightness slider custom Lovelace card.
- * Throttles light.turn_on calls while dragging (~150ms) with smooth transitions
- * and guarantees a final update on release without triggering parent card taps.
+ * Sends throttled brightness updates via hue_style_dashboard/set_brightness
+ * (direct local Hue Bridge CLIP v2 fast-path with server-side latest-value-wins dropping),
+ * falling back transparently to light.turn_on if needed.
  */
 
 const SLIDER_STYLE = `
@@ -40,6 +41,7 @@ const SLIDER_STYLE = `
     border-radius: 999px;
     background: var(--track-active, transparent);
     pointer-events: none;
+    transition: width 0.15s ease-out;
   }
   .knob {
     position: absolute;
@@ -52,9 +54,13 @@ const SLIDER_STYLE = `
     background: #ffffff;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.40);
     opacity: var(--knob-opacity, 0);
-    transition: opacity 0.15s ease;
+    transition: opacity 0.15s ease, left 0.15s ease-out;
     pointer-events: none;
     z-index: 2;
+  }
+  :host(.dragging) .fill,
+  :host(.dragging) .knob {
+    transition: opacity 0.15s ease;
   }
 `;
 
@@ -71,7 +77,7 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._value = 0;
     this._lastSentPct = null;
     this._lastSendTime = 0;
-    this._pendingTimer = null;
+    this._throttleTimer = null;
     this._ignoreExternalUntil = 0;
 
     this.shadowRoot.innerHTML = `
@@ -87,11 +93,12 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._hitArea = this.shadowRoot.querySelector(".hit-area");
     this._track = this.shadowRoot.querySelector(".track");
 
-    // Swallow clicks so interacting with the slider never triggers parent room navigation.
     this.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
     });
+    this.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
+    this.addEventListener("mousedown", (e) => e.stopPropagation());
 
     this._hitArea.addEventListener("pointerdown", (e) => this._onPointerDown(e));
     this._hitArea.addEventListener("pointermove", (e) => this._onPointerMove(e));
@@ -104,9 +111,9 @@ class HueStyleBrightnessSlider extends HTMLElement {
       throw new Error("hue-style-brightness-slider requires an entity");
     }
     this._config = {
-      throttle_ms: 150,
-      transition: 0.1,
       ...config,
+      throttle_ms: 100,
+      transition_ms: 100,
     };
     this._renderFromState();
   }
@@ -147,32 +154,55 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._applyVisual(br, isOn);
   }
 
-  _sendBrightness(pct, force = false) {
+  _send(pct, isFinal = false) {
     if (!this._hass || !this._config) return;
-    if (!force && pct === this._lastSentPct) return;
+    if (!isFinal && this._lastSentPct !== null && Math.abs(pct - this._lastSentPct) < 2) {
+      return;
+    }
     this._lastSentPct = pct;
     this._lastSendTime = Date.now();
-    this._hass.callService("light", "turn_on", {
-      entity_id: this._config.entity,
-      brightness_pct: pct,
-      transition: this._config.transition,
-    });
+    this._ignoreExternalUntil = Date.now() + 900;
+
+    const transitionMs = isFinal ? 100 : this._config.transition_ms;
+    if (typeof this._hass.callWS === "function") {
+      this._hass
+        .callWS({
+          type: "hue_style_dashboard/set_brightness",
+          entity_id: this._config.entity,
+          brightness_pct: pct,
+          transition_ms: transitionMs,
+          final: isFinal,
+        })
+        .catch(() => {
+          this._hass.callService("light", "turn_on", {
+            entity_id: this._config.entity,
+            brightness_pct: pct,
+            transition: transitionMs / 1000,
+          });
+        });
+    } else {
+      this._hass.callService("light", "turn_on", {
+        entity_id: this._config.entity,
+        brightness_pct: pct,
+        transition: transitionMs / 1000,
+      });
+    }
   }
 
-  _scheduleLiveSend(pct) {
-    const throttle = this._config ? this._config.throttle_ms : 150;
+  _scheduleSend(pct) {
+    const throttle = this._config ? this._config.throttle_ms : 85;
     const elapsed = Date.now() - this._lastSendTime;
     if (elapsed >= throttle) {
-      if (this._pendingTimer) {
-        clearTimeout(this._pendingTimer);
-        this._pendingTimer = null;
+      if (this._throttleTimer) {
+        clearTimeout(this._throttleTimer);
+        this._throttleTimer = null;
       }
-      this._sendBrightness(pct);
-    } else if (!this._pendingTimer) {
-      this._pendingTimer = setTimeout(() => {
-        this._pendingTimer = null;
+      this._send(pct, false);
+    } else if (!this._throttleTimer) {
+      this._throttleTimer = setTimeout(() => {
+        this._throttleTimer = null;
         if (this._dragging) {
-          this._sendBrightness(Math.max(1, Math.round(this._value * 100)));
+          this._send(Math.max(1, Math.round(this._value * 100)), false);
         }
       }, throttle - elapsed);
     }
@@ -183,15 +213,14 @@ class HueStyleBrightnessSlider extends HTMLElement {
     e.stopPropagation();
     e.preventDefault();
     this._dragging = true;
+    this.classList.add("dragging");
     this._lastSentPct = null;
     try {
       this._hitArea.setPointerCapture(e.pointerId);
-    } catch (_) {
-      // Ignore if pointer capture is unsupported
-    }
+    } catch (_) {}
     const pct = this._pctFromEvent(e);
     this._applyVisual(pct / 100, true);
-    this._scheduleLiveSend(pct);
+    this._scheduleSend(pct);
   }
 
   _onPointerMove(e) {
@@ -200,26 +229,24 @@ class HueStyleBrightnessSlider extends HTMLElement {
     e.preventDefault();
     const pct = this._pctFromEvent(e);
     this._applyVisual(pct / 100, true);
-    this._scheduleLiveSend(pct);
+    this._scheduleSend(pct);
   }
 
   _onPointerUp(e) {
     if (!this._dragging) return;
     e.stopPropagation();
     this._dragging = false;
+    this.classList.remove("dragging");
     try {
       this._hitArea.releasePointerCapture(e.pointerId);
-    } catch (_) {
-      // Ignore
-    }
-    if (this._pendingTimer) {
-      clearTimeout(this._pendingTimer);
-      this._pendingTimer = null;
+    } catch (_) {}
+    if (this._throttleTimer) {
+      clearTimeout(this._throttleTimer);
+      this._throttleTimer = null;
     }
     const pct = this._pctFromEvent(e);
     this._applyVisual(pct / 100, true);
-    this._ignoreExternalUntil = Date.now() + 650;
-    this._sendBrightness(pct, true);
+    this._send(pct, true);
   }
 }
 

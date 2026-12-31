@@ -32,7 +32,7 @@ SERVICE_TOGGLE_ALL = "toggle_all"
 
 # Built-in live-updating brightness slider JS module served by this integration.
 SLIDER_JS_URL = "/hue_style_dashboard/hue-style-slider.js"
-SLIDER_JS_VERSION = "1.1.0"
+SLIDER_JS_VERSION = "1.2.0"
 
 # External HACS / Lovelace cards required for layout and controls (never bundled).
 REQUIRED_RESOURCES = {

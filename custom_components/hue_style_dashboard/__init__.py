@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
+import time
 from typing import Any
 
 import voluptuous as vol
 import yaml
 
-from homeassistant.components import frontend
+from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import (
     CONF_ALLOW_SINGLE_WORD,
@@ -26,7 +28,7 @@ from homeassistant.components.lovelace.dashboard import (
     LovelaceStorage,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import (
     CALLBACK_TYPE,
     CoreState,
@@ -44,6 +46,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 
 from .const import (
@@ -291,11 +294,124 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+def _resolve_hue_v2_target(hass: HomeAssistant, entity_id: str) -> tuple[str, str, str, str] | None:
+    """Resolve (host, api_key, resource_type, uuid) for a Hue v2 light/group entity."""
+    ent_reg = er.async_get(hass)
+    ent_entry = ent_reg.async_get(entity_id)
+    if not ent_entry or ent_entry.platform != "hue" or not ent_entry.config_entry_id or not ent_entry.unique_id:
+        return None
+    cfg_entry = hass.config_entries.async_get_entry(ent_entry.config_entry_id)
+    if not cfg_entry:
+        return None
+    host = cfg_entry.data.get(CONF_HOST)
+    api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
+    if not host or not api_key:
+        return None
+    state = hass.states.get(entity_id)
+    is_group = bool(state and state.attributes.get("is_hue_group"))
+    resource_type = "grouped_light" if is_group else "light"
+    return host, api_key, resource_type, ent_entry.unique_id
+
+
+async def _async_send_brightness_fast(
+    hass: HomeAssistant,
+    entity_id: str,
+    brightness_pct: int,
+    transition_ms: int,
+    is_final: bool,
+) -> None:
+    """Send brightness directly to Hue Bridge CLIP v2, falling back to light.turn_on."""
+    target = _resolve_hue_v2_target(hass, entity_id)
+    if target is not None:
+        host, api_key, resource_type, resource_id = target
+        state = hass.states.get(entity_id)
+        already_on = bool(state and state.state == "on")
+        payload: dict[str, Any] = {
+            "dimming": {"brightness": max(1.0, min(100.0, float(brightness_pct)))},
+            "dynamics": {"duration": max(0, int(transition_ms))},
+        }
+        if not already_on or is_final:
+            payload["on"] = {"on": True}
+        url = f"https://{host}/clip/v2/resource/{resource_type}/{resource_id}"
+        session = async_get_clientsession(hass, verify_ssl=False)
+        try:
+            async with session.put(
+                url,
+                json=payload,
+                headers={"hue-application-key": api_key},
+                timeout=3,
+            ) as resp:
+                if resp.status < 300:
+                    return
+                _LOGGER.debug("Hue CLIP v2 PUT %s returned %s", resource_id, resp.status)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Hue CLIP v2 direct PUT failed (%s); falling back to light.turn_on", err)
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+            "brightness_pct": brightness_pct,
+            "transition": round(transition_ms / 1000.0, 2),
+        },
+        blocking=False,
+    )
+
+
+async def _async_brightness_worker(hass: HomeAssistant, entity_id: str) -> None:
+    """Single-slot latest-value-wins worker so rapid drags never build a Bridge queue."""
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    pending: dict[str, tuple[int, int, bool]] = domain_data.setdefault("_brightness_pending", {})
+    workers: dict[str, asyncio.Task[None]] = domain_data.setdefault("_brightness_workers", {})
+    try:
+        while entity_id in pending:
+            pct, transition_ms, is_final = pending.pop(entity_id)
+            t0 = time.monotonic()
+            await _async_send_brightness_fast(hass, entity_id, pct, transition_ms, is_final)
+            if entity_id in pending:
+                # Match Hue Bridge Zigbee grouped_light drain rate (~5/sec) so the Bridge ring buffer never replays wobbles.
+                elapsed = time.monotonic() - t0
+                if elapsed < 0.20:
+                    await asyncio.sleep(0.20 - elapsed)
+    finally:
+        workers.pop(entity_id, None)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_brightness",
+        vol.Required("entity_id"): cv.entity_id,
+        vol.Required("brightness_pct"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        vol.Optional("transition_ms", default=120): vol.All(vol.Coerce(int), vol.Range(min=0, max=5000)),
+        vol.Optional("final", default=False): cv.boolean,
+    }
+)
+@callback
+def ws_set_brightness(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Queue latest brightness for an entity and acknowledge immediately."""
+    entity_id: str = msg["entity_id"]
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    pending: dict[str, tuple[int, int, bool]] = domain_data.setdefault("_brightness_pending", {})
+    workers: dict[str, asyncio.Task[None]] = domain_data.setdefault("_brightness_workers", {})
+
+    pending[entity_id] = (msg["brightness_pct"], msg["transition_ms"], msg["final"])
+    if entity_id not in workers:
+        workers[entity_id] = hass.async_create_task(_async_brightness_worker(hass, entity_id))
+
+    connection.send_result(msg["id"], {"ok": True})
+
+
 async def _async_register_frontend_module(hass: HomeAssistant) -> None:
-    """Serve and register the built-in live brightness slider JS module once."""
+    """Serve and register the built-in live brightness slider JS module and WS API once."""
     domain_data = hass.data.setdefault(DOMAIN, {})
     if domain_data.get("_frontend_registered"):
         return
+    websocket_api.async_register_command(hass, ws_set_brightness)
     js_path = Path(__file__).parent / "frontend" / "hue-style-slider.js"
     await hass.http.async_register_static_paths(
         [StaticPathConfig(SLIDER_JS_URL, str(js_path), cache_headers=False)]
@@ -374,7 +490,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if cleanup is not None:
         cleanup()
 
-    if not any(k != "_frontend_registered" for k in entries_data):
+    if not any(not k.startswith("_") for k in entries_data):
         for service in (SERVICE_SYNC_DASHBOARD, SERVICE_TOGGLE_ROOM, SERVICE_TOGGLE_ALL):
             if hass.services.has_service(DOMAIN, service):
                 hass.services.async_remove(DOMAIN, service)
