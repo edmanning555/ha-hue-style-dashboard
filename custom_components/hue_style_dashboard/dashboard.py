@@ -51,6 +51,7 @@ from .palettes import (
     icon_for_light_archetype,
     icon_for_room_archetype,
     make_hue_gradient_js,
+    make_room_fg_js,
     slugify,
 )
 
@@ -232,9 +233,9 @@ class HueDashboardBuilder:
                     {"align-items": "center"},
                     {"row-gap": "10px"},
                 ],
-                "icon": [{"color": "#ffffff"}, {"width": "26px"}, {"height": "26px"}],
+                "icon": [{"color": make_room_fg_js(member_ids)}, {"width": "26px"}, {"height": "26px"}],
                 "name": [
-                    {"color": "#ffffff"}, {"font-family": self.body_font},
+                    {"color": make_room_fg_js(member_ids)}, {"font-family": self.body_font},
                     {"font-size": "15px"}, {"font-weight": "500"}, {"justify-self": "start"},
                     {"padding-left": "4px"}, {"letter-spacing": "-0.1px"},
                 ],
@@ -302,11 +303,8 @@ class HueDashboardBuilder:
               }}
             }}
             if (maxD > 35) {{
-              const stops = cols.map((c, idx) => {{
-                const pct = Math.round((idx / (cols.length - 1)) * 100);
-                return `${{rgbCss(c)}} ${{pct}}%`;
-              }}).join(', ');
-              return `linear-gradient(180deg, rgba(0,0,0,0.02) 0%, rgba(0,0,0,0.14) 52%, rgba(0,0,0,0.44) 100%), linear-gradient(90deg, ${{stops}})`;
+              const stops = buildVividStops(cols);
+              return `linear-gradient(180deg, rgba(0,0,0,0.02) 0%, rgba(0,0,0,0.14) 52%, rgba(0,0,0,0.44) 100%), linear-gradient(90deg in oklab, ${{stops}})`;
             }}
           }}
           if (isCTEntity(roomEnt)) {{
@@ -685,7 +683,7 @@ class HueDashboardBuilder:
                     {"margin": "0px"}, {"width": "100%"}, {"max-width": "none"}, {"box-sizing": "border-box"}, {"overflow": "visible"},
                 ],
                 "grid": [{"grid-template-areas": '"back n more toggle" "back sub more toggle" "slider slider slider slider"'}, {"grid-template-columns": "48px 1fr 44px 56px"}, {"grid-template-rows": "38px auto 26px"}, {"align-items": "center"}, {"row-gap": "6px"}],
-                "name": [{"color": "#ffffff"}, {"font-family": self.body_font}, {"font-size": "17px"}, {"font-weight": "600"}, {"justify-self": "start"}, {"padding-left": "6px"}, {"text-shadow": "0 1px 3px rgba(0,0,0,0.22)"}],
+                "name": [{"color": make_room_fg_js(member_ids)}, {"font-family": self.body_font}, {"font-size": "17px"}, {"font-weight": "600"}, {"justify-self": "start"}, {"padding-left": "6px"}],
                 "custom_fields": {
                     "back": [{"justify-self": "start"}], "more": [{"justify-self": "end"}],
                     "sub": [{"color": "rgba(255,255,255,0.85)"}, {"font-family": self.body_font}, {"font-size": "11px"}, {"font-weight": "500"}, {"justify-self": "start"}, {"padding-left": "6px"}, {"margin-top": "-6px"}],

@@ -323,6 +323,37 @@ HUE_COLOR_HELPERS_JS = """
   };
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   const rgbCss = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const rgbToHsl = (c) => {
+    const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0, s = 0;
+    const l = (mx + mn) / 2;
+    if (d > 0) {
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+      else if (mx === g) h = ((b - r) / d + 2) * 60;
+      else h = ((r - g) / d + 4) * 60;
+    }
+    return [h, s, l];
+  };
+  const sortVividCols = (rawCols) => {
+    const items = rawCols.map((rgb) => ({ rgb, hsl: rgbToHsl(rgb) }));
+    items.sort((a, b) => a.hsl[0] - b.hsl[0]);
+    if (items.length >= 2) {
+      let maxGap = -1, splitIdx = 0;
+      for (let i = 0; i < items.length; i++) {
+        const cur = items[i].hsl[0];
+        const nxt = i + 1 < items.length ? items[i + 1].hsl[0] : items[0].hsl[0] + 360;
+        if (nxt - cur > maxGap) { maxGap = nxt - cur; splitIdx = (i + 1) % items.length; }
+      }
+      if (splitIdx > 0) items.push(...items.splice(0, splitIdx));
+    }
+    return items.map((it) => it.rgb);
+  };
+  const buildVividStops = (rawCols) => {
+    const sorted = sortVividCols(rawCols);
+    return sorted.map((c, idx) => `${rgbCss(c)} ${Math.round((idx / (sorted.length - 1)) * 100)}%`).join(', ');
+  };
 """
 
 
@@ -353,7 +384,7 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
   ];
 
   if (onMembers.length >= 2) {{
-    const cols = onMembers.map(rawRGB).reverse();
+    const cols = onMembers.map(rawRGB);
     let maxD = 0;
     for (let i = 0; i < cols.length; i++) {{
       for (let j = i + 1; j < cols.length; j++) {{
@@ -361,14 +392,11 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
       }}
     }}
     if (maxD > 35) {{
-      const stops = cols.map((c, idx) => {{
-        const pct = Math.round((idx / (cols.length - 1)) * 100);
-        return `${{rgbCss(c)}} ${{pct}}%`;
-      }}).join(', ');
-      const topDark = (0.10 * (1 - brCurve)).toFixed(2);
-      const midDark = (0.08 + 0.14 * (1 - brCurve)).toFixed(2);
-      const botDark = (0.34 + 0.16 * (1 - brCurve)).toFixed(2);
-      return `linear-gradient(180deg, rgba(0,0,0,${{topDark}}) 0%, rgba(0,0,0,${{midDark}}) 52%, rgba(0,0,0,${{botDark}}) 100%), linear-gradient(90deg, ${{stops}})`;
+      const stops = buildVividStops(cols);
+      const topDark = (0.04 * (1 - brCurve)).toFixed(2);
+      const midDark = (0.12 + 0.16 * (1 - brCurve)).toFixed(2);
+      const botDark = (0.44 + 0.16 * (1 - brCurve)).toFixed(2);
+      return `linear-gradient(180deg, rgba(0,0,0,${{topDark}}) 0%, rgba(0,0,0,${{midDark}}) 52%, rgba(0,0,0,${{botDark}}) 100%), linear-gradient(90deg in oklab, ${{stops}})`;
     }}
   }}
 
@@ -382,6 +410,48 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
   const mid = sc([Math.round(rgb[0] * 0.62), Math.round(rgb[1] * 0.62), Math.round(rgb[2] * 0.62)]);
   const bot = sc([Math.round(rgb[0] * 0.30), Math.round(rgb[1] * 0.30), Math.round(rgb[2] * 0.30)]);
   return `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+]]]"""
+
+
+def make_room_fg_js(member_entities: list[str] | None = None) -> str:
+    """Return adaptive foreground colour (#1b1b1d on bright left-side room gradients, #ffffff otherwise)."""
+    members_json = json.dumps(member_entities or [])
+    return f"""[[[
+  if (!entity || entity.state !== 'on') return '#ffffff';
+  {HUE_COLOR_HELPERS_JS}
+  const memberIds = {members_json};
+  const onMembers = memberIds
+    .map((id) => states[id])
+    .filter((s) => s && s.state === 'on' && (s.attributes.rgb_color || s.attributes.color_temp_kelvin != null));
+
+  let avgBr = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
+  if (onMembers.length > 0) {{
+    const sumBr = onMembers.reduce((acc, s) => acc + (s.attributes.brightness != null ? s.attributes.brightness / 255 : 0.85), 0);
+    avgBr = sumBr / onMembers.length;
+  }}
+  const brCurve = Math.pow(Math.max(0, Math.min(1, avgBr)), 0.65);
+  const scale = 0.86 + 0.14 * brCurve;
+
+  let sampleRgb = null;
+  if (onMembers.length >= 2) {{
+    const cols = onMembers.map(rawRGB);
+    let maxD = 0;
+    for (let i = 0; i < cols.length; i++) {{
+      for (let j = i + 1; j < cols.length; j++) {{
+        maxD = Math.max(maxD, dist(cols[i], cols[j]));
+      }}
+    }}
+    if (maxD > 35) {{
+      sampleRgb = sortVividCols(cols)[0];
+    }}
+  }}
+  if (!sampleRgb) {{
+    sampleRgb = isCTEntity(entity)
+      ? kelvinTriple(entity.attributes.color_temp_kelvin)[0]
+      : (entity.attributes.rgb_color || [255, 161, 40]);
+  }}
+  const lum = (0.299 * sampleRgb[0] + 0.587 * sampleRgb[1] + 0.114 * sampleRgb[2]) * scale;
+  return lum > 185 ? '#1b1b1d' : '#ffffff';
 ]]]"""
 
 
