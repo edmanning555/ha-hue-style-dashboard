@@ -12,12 +12,14 @@ CONF_ROOM_TOP_SPACER_PX = "room_top_spacer_px"
 CONF_WORDMARK_FONT = "wordmark_font"
 CONF_BODY_FONT = "body_font"
 CONF_OVERRIDES_PATH = "overrides_path"
+CONF_SHOW_ZONES = "show_zones"
 
 DEFAULT_URL_PATH = "hue-style"
 DEFAULT_TITLE = "Lighting"
 DEFAULT_ICON = "mdi:lightbulb-group"
 DEFAULT_HIDE_HEADER = True
 DEFAULT_AUTO_SYNC = True
+DEFAULT_SHOW_ZONES = False
 DEFAULT_STATUS_BAR_MIN_PX = 44
 DEFAULT_ROOM_TOP_SPACER_PX = 96
 DEFAULT_WORDMARK_FONT = "'Archivo', 'Inter', sans-serif"
@@ -29,6 +31,7 @@ SYNC_DEBOUNCE_SECONDS = 15
 SERVICE_SYNC_DASHBOARD = "sync_dashboard"
 SERVICE_TOGGLE_ROOM = "toggle_room"
 SERVICE_TOGGLE_ALL = "toggle_all"
+SERVICE_SET_SCENE_SPEED = "set_scene_speed"
 
 # Built-in live-updating brightness slider JS module served by this integration.
 SLIDER_JS_URL = "/hue_style_dashboard/hue-style-slider.js"

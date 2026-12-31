@@ -62,6 +62,7 @@ from .const import (
     DOMAIN,
     HUE_ICONS_RESOURCE_KEY,
     REQUIRED_RESOURCES,
+    SERVICE_SET_SCENE_SPEED,
     SERVICE_SYNC_DASHBOARD,
     SERVICE_TOGGLE_ALL,
     SERVICE_TOGGLE_ROOM,
@@ -92,6 +93,13 @@ TOGGLE_ROOM_SCHEMA = vol.Schema(
 TOGGLE_ALL_SCHEMA = vol.Schema(
     {
         vol.Required("entities"): cv.entity_ids,
+    }
+)
+
+SET_SCENE_SPEED_SCHEMA = vol.Schema(
+    {
+        vol.Required("scene_entity"): cv.entity_id,
+        vol.Required("speed"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=1.0)),
     }
 )
 
@@ -193,11 +201,14 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
     config, summary = builder.build()
     summary["hue_enriched"] = {
         "room_archetypes": len(bridge_meta.room_archetypes),
+        "zone_archetypes": len(bridge_meta.zone_archetypes),
         "light_archetypes": len(bridge_meta.light_archetypes),
         "scene_palettes": len(bridge_meta.scene_palettes),
         "scene_auto_dynamic": len(bridge_meta.scene_auto_dynamic),
+        "scene_speeds": len(bridge_meta.scene_speeds),
         "automations": len(bridge_meta.automation_meta),
-        "switch_rooms": len(bridge_meta.switch_room_map),
+        "unreachable_lights": len(bridge_meta.unreachable_lights),
+        "entertainment_areas": len(bridge_meta.entertainment_areas),
     }
 
     if url_path not in lovelace_data.dashboards:
@@ -302,6 +313,41 @@ def _register_services(hass: HomeAssistant) -> None:
             SERVICE_TOGGLE_ALL,
             handle_toggle_all,
             schema=TOGGLE_ALL_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_SCENE_SPEED):
+
+        async def handle_set_scene_speed(call: ServiceCall) -> None:
+            scene_entity: str = call.data["scene_entity"]
+            speed: float = float(call.data["speed"])
+            ent_reg = er.async_get(hass)
+            ent_entry = ent_reg.async_get(scene_entity)
+            if not ent_entry or ent_entry.platform != "hue" or not ent_entry.config_entry_id or not ent_entry.unique_id:
+                _LOGGER.warning("Cannot set scene speed: %s is not a Hue v2 scene", scene_entity)
+                return
+            cfg_entry = hass.config_entries.async_get_entry(ent_entry.config_entry_id)
+            if not cfg_entry:
+                return
+            host = cfg_entry.data.get(CONF_HOST)
+            api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
+            if not host or not api_key:
+                return
+            session = async_get_clientsession(hass, verify_ssl=False)
+            url = f"https://{host}/clip/v2/resource/scene/{ent_entry.unique_id}"
+            async with session.put(
+                url,
+                json={"speed": round(speed, 2)},
+                headers={"hue-application-key": api_key},
+                timeout=5,
+            ) as resp:
+                if resp.status >= 300:
+                    _LOGGER.warning("Hue CLIP v2 set_scene_speed failed (%s) for %s", resp.status, scene_entity)
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_SCENE_SPEED,
+            handle_set_scene_speed,
+            schema=SET_SCENE_SPEED_SCHEMA,
         )
 
 
@@ -507,7 +553,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         cleanup()
 
     if not any(not k.startswith("_") for k in entries_data):
-        for service in (SERVICE_SYNC_DASHBOARD, SERVICE_TOGGLE_ROOM, SERVICE_TOGGLE_ALL):
+        for service in (
+            SERVICE_SYNC_DASHBOARD,
+            SERVICE_TOGGLE_ROOM,
+            SERVICE_TOGGLE_ALL,
+            SERVICE_SET_SCENE_SPEED,
+        ):
             if hass.services.has_service(DOMAIN, service):
                 hass.services.async_remove(DOMAIN, service)
 

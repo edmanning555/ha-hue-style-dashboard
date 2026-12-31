@@ -18,6 +18,7 @@ from .const import (
     CONF_ICON,
     CONF_OVERRIDES_PATH,
     CONF_ROOM_TOP_SPACER_PX,
+    CONF_SHOW_ZONES,
     CONF_STATUS_BAR_MIN_PX,
     CONF_TITLE,
     CONF_URL_PATH,
@@ -28,6 +29,7 @@ from .const import (
     DEFAULT_ICON,
     DEFAULT_OVERRIDES_PATH,
     DEFAULT_ROOM_TOP_SPACER_PX,
+    DEFAULT_SHOW_ZONES,
     DEFAULT_STATUS_BAR_MIN_PX,
     DEFAULT_TITLE,
     DEFAULT_URL_PATH,
@@ -46,6 +48,7 @@ def _build_schema(defaults: dict[str, Any], include_url_path: bool = True) -> vo
     fields[vol.Required(CONF_ICON, default=defaults.get(CONF_ICON, DEFAULT_ICON))] = selector.IconSelector()
     fields[vol.Required(CONF_HIDE_HEADER, default=defaults.get(CONF_HIDE_HEADER, DEFAULT_HIDE_HEADER))] = selector.BooleanSelector()
     fields[vol.Required(CONF_AUTO_SYNC, default=defaults.get(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC))] = selector.BooleanSelector()
+    fields[vol.Required(CONF_SHOW_ZONES, default=defaults.get(CONF_SHOW_ZONES, DEFAULT_SHOW_ZONES))] = selector.BooleanSelector()
     fields[vol.Required(CONF_STATUS_BAR_MIN_PX, default=defaults.get(CONF_STATUS_BAR_MIN_PX, DEFAULT_STATUS_BAR_MIN_PX))] = selector.NumberSelector(
         selector.NumberSelectorConfig(min=0, max=80, step=2, unit_of_measurement="px", mode=selector.NumberSelectorMode.BOX)
     )

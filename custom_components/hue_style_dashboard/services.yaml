@@ -41,3 +41,25 @@ toggle_all:
           domain:
             - light
             - switch
+
+set_scene_speed:
+  name: Set dynamic scene speed
+  description: Sets the animation speed (0.0 to 1.0) of a Hue dynamic scene directly via the Hue Bridge CLIP v2 API.
+  fields:
+    scene_entity:
+      name: Hue scene entity
+      required: true
+      selector:
+        entity:
+          domain: scene
+    speed:
+      name: Animation speed
+      description: Dynamic palette transition speed from 0.0 (slowest) to 1.0 (fastest).
+      required: true
+      default: 0.5
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.05
+          mode: slider

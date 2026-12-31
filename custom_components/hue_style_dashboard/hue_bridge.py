@@ -32,11 +32,15 @@ class HueBridgeMetadata:
     """Enriched metadata fetched directly from local Hue Bridge(s) via CLIP v2."""
 
     room_archetypes: dict[str, str] = field(default_factory=dict)
+    zone_archetypes: dict[str, str] = field(default_factory=dict)
     light_archetypes: dict[str, str] = field(default_factory=dict)
     scene_palettes: dict[str, str] = field(default_factory=dict)
     scene_auto_dynamic: dict[str, bool] = field(default_factory=dict)
+    scene_speeds: dict[str, float] = field(default_factory=dict)
     automation_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     switch_room_map: dict[str, str] = field(default_factory=dict)
+    unreachable_lights: set[str] = field(default_factory=set)
+    entertainment_areas: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _xy_to_rgb(x: float, y: float) -> tuple[int, int, int]:
@@ -262,14 +266,27 @@ async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetad
             continue
 
         base = f"https://{host}/clip/v2/resource"
-        rooms_data, lights_data, scenes_data, behaviors_data = await asyncio.gather(
+        (
+            rooms_data,
+            zones_data,
+            lights_data,
+            scenes_data,
+            smart_scenes_data,
+            behaviors_data,
+            zigbee_data,
+            entertainment_data,
+        ) = await asyncio.gather(
             _fetch_json(session, f"{base}/room", api_key),
+            _fetch_json(session, f"{base}/zone", api_key),
             _fetch_json(session, f"{base}/light", api_key),
             _fetch_json(session, f"{base}/scene", api_key),
+            _fetch_json(session, f"{base}/smart_scene", api_key),
             _fetch_json(session, f"{base}/behavior_instance", api_key),
+            _fetch_json(session, f"{base}/zigbee_connectivity", api_key),
+            _fetch_json(session, f"{base}/entertainment_configuration", api_key),
         )
 
-        # 1. Room archetypes & room UUID -> HA room light entity
+        # 1. Room & Zone archetypes + UUID -> HA light entity
         room_uuid_to_entity: dict[str, str] = {}
         for r in rooms_data:
             room_uuid = r.get("id")
@@ -288,23 +305,44 @@ async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetad
             if archetype:
                 meta.room_archetypes[room_eid] = archetype
 
-        # 2. Light fixture archetypes
+        for z in zones_data:
+            zone_uuid = z.get("id")
+            archetype = (z.get("metadata") or {}).get("archetype")
+            grouped_rid = next(
+                (s.get("rid") for s in (z.get("services") or []) if s.get("rtype") == "grouped_light"),
+                None,
+            )
+            if not grouped_rid:
+                continue
+            zone_eid = ent_map.get(("light", grouped_rid))
+            if not zone_eid:
+                continue
+            if zone_uuid:
+                room_uuid_to_entity[zone_uuid] = zone_eid
+            if archetype:
+                meta.zone_archetypes[zone_eid] = archetype
+
+        # 2. Light fixture archetypes + device -> light mapping for zigbee_connectivity
+        unreachable_dev_ids: set[str] = {
+            (z.get("owner") or {}).get("rid")
+            for z in zigbee_data
+            if z.get("status") not in ("connected", None) and (z.get("owner") or {}).get("rid")
+        }
         for lt in lights_data:
             lt_id = lt.get("id")
             archetype = (lt.get("metadata") or {}).get("archetype")
-            if lt_id and archetype:
-                lt_eid = ent_map.get(("light", lt_id))
-                if lt_eid:
-                    meta.light_archetypes[lt_eid] = archetype
+            owner_rid = (lt.get("owner") or {}).get("rid")
+            lt_eid = ent_map.get(("light", lt_id)) if lt_id else None
+            if lt_eid and archetype:
+                meta.light_archetypes[lt_eid] = archetype
+            if lt_eid and owner_rid in unreachable_dev_ids:
+                meta.unreachable_lights.add(lt_eid)
 
-        # 3. Scene palettes + auto_dynamic
+        # 3. Scene palettes, auto_dynamic, and speed (indexed by scene UUID too for smart_scene lookup)
+        scene_uuid_to_colors: dict[str, list[tuple[int, int, int]]] = {}
         for sc in scenes_data:
             sc_id = sc.get("id")
             sc_eid = ent_map.get(("scene", sc_id)) if sc_id else None
-            if not sc_eid:
-                continue
-            if sc.get("auto_dynamic") is True:
-                meta.scene_auto_dynamic[sc_eid] = True
             colors: list[tuple[int, int, int]] = []
             pal = sc.get("palette") or {}
             for col in pal.get("color") or []:
@@ -326,9 +364,52 @@ async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetad
                         mirek = (a.get("color_temperature") or {}).get("mirek")
                         if mirek:
                             colors.append(_mirek_to_rgb(float(mirek)))
+            if sc_id and colors:
+                scene_uuid_to_colors[sc_id] = colors
+            if not sc_eid:
+                continue
+            if sc.get("auto_dynamic") is True:
+                meta.scene_auto_dynamic[sc_eid] = True
+            if isinstance(sc.get("speed"), (int, float)):
+                meta.scene_speeds[sc_eid] = float(sc["speed"])
             grad = _scene_colors_to_gradient(colors)
             if grad:
                 meta.scene_palettes[sc_eid] = grad
+
+        # 3b. Smart Scenes (e.g. Natural light) — derive palette from active or daily timeslot scenes
+        for ssc in smart_scenes_data:
+            ssc_id = ssc.get("id")
+            ssc_eid = ent_map.get(("scene", ssc_id)) if ssc_id else None
+            if not ssc_eid:
+                continue
+            slot_colors: list[tuple[int, int, int]] = []
+            active_idx = (ssc.get("active_timeslot") or {}).get("timeslot_id")
+            week_slots = ssc.get("week_timeslots") or []
+            if week_slots:
+                slots = week_slots[0].get("timeslots") or []
+                if isinstance(active_idx, int) and 0 <= active_idx < len(slots):
+                    target_rid = (slots[active_idx].get("target") or {}).get("rid")
+                    if target_rid in scene_uuid_to_colors:
+                        slot_colors.extend(scene_uuid_to_colors[target_rid])
+                if not slot_colors:
+                    for slot in slots:
+                        target_rid = (slot.get("target") or {}).get("rid")
+                        if target_rid in scene_uuid_to_colors:
+                            slot_colors.append(scene_uuid_to_colors[target_rid][0])
+            grad = _scene_colors_to_gradient(slot_colors)
+            if grad:
+                meta.scene_palettes[ssc_eid] = grad
+
+        # 6. Entertainment / Sync Areas
+        for ent_cfg in entertainment_data:
+            meta.entertainment_areas.append(
+                {
+                    "id": ent_cfg.get("id"),
+                    "name": (ent_cfg.get("metadata") or {}).get("name") or "Hue Sync",
+                    "status": ent_cfg.get("status") or "inactive",
+                    "type": ent_cfg.get("configuration_type") or "screen",
+                }
+            )
 
         # 4 & 5. Automations + Switch -> Room mapping from behavior_instance
         for bh in behaviors_data:

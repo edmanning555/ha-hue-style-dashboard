@@ -18,6 +18,7 @@ from .const import (
     CONF_BODY_FONT,
     CONF_HIDE_HEADER,
     CONF_ROOM_TOP_SPACER_PX,
+    CONF_SHOW_ZONES,
     CONF_STATUS_BAR_MIN_PX,
     CONF_TITLE,
     CONF_URL_PATH,
@@ -25,6 +26,7 @@ from .const import (
     DEFAULT_BODY_FONT,
     DEFAULT_HIDE_HEADER,
     DEFAULT_ROOM_TOP_SPACER_PX,
+    DEFAULT_SHOW_ZONES,
     DEFAULT_STATUS_BAR_MIN_PX,
     DEFAULT_TITLE,
     DEFAULT_URL_PATH,
@@ -404,6 +406,7 @@ class HueDashboardBuilder:
         self.url_path: str = options.get(CONF_URL_PATH) or dash_cfg.get("url_path") or DEFAULT_URL_PATH
         self.title: str = options.get(CONF_TITLE) or dash_cfg.get("title") or DEFAULT_TITLE
         self.hide_header: bool = bool(options.get(CONF_HIDE_HEADER, dash_cfg.get("hide_header", DEFAULT_HIDE_HEADER)))
+        self.show_zones: bool = bool(options.get(CONF_SHOW_ZONES, dash_cfg.get("show_zones", DEFAULT_SHOW_ZONES)))
         self.status_bar_min_px: int = int(options.get(CONF_STATUS_BAR_MIN_PX, dash_cfg.get("status_bar_min_px", DEFAULT_STATUS_BAR_MIN_PX)))
         self.room_top_spacer_px: int = int(options.get(CONF_ROOM_TOP_SPACER_PX, dash_cfg.get("room_top_spacer_px", DEFAULT_ROOM_TOP_SPACER_PX)))
         self.wordmark_font: str = options.get(CONF_WORDMARK_FONT) or dash_cfg.get("wordmark_font") or DEFAULT_WORDMARK_FONT
@@ -656,6 +659,7 @@ class HueDashboardBuilder:
             "name": scene_label,
             "show_icon": False,
             "show_state": False,
+            "hold_action": {"action": "more-info", "entity": scene_entity},
             "tap_action": {
                 "action": "call-service",
                 "service": "hue.activate_scene",
@@ -717,7 +721,7 @@ class HueDashboardBuilder:
             "tap_action": {"action": "more-info"},
             "hold_action": {"action": "toggle"},
             "custom_fields": {
-                "pct": "[[[ if (entity && entity.state === 'on' && entity.attributes.dynamics === 'dynamic_palette') return 'Dynamics'; return ''; ]]]",
+                "pct": "[[[ if (!entity) return ''; if (entity.state === 'unavailable') return 'Unreachable'; if (entity.state === 'on' && entity.attributes.dynamics === 'dynamic_palette') return 'Dynamics'; return ''; ]]]",
                 "toggle_bar": {
                     "card": {
                         "type": "custom:button-card",
@@ -754,7 +758,7 @@ class HueDashboardBuilder:
                     {"padding": "14px 0px 0px 0px"}, {"height": "154px"}, {"width": "100%"}, {"box-sizing": "border-box"}, {"overflow": "hidden"},
                 ],
                 "grid": [{"grid-template-areas": '"i" "n" "pct" "toggle_bar"'}, {"grid-template-rows": "34px 1fr 14px 46px"}, {"justify-items": "center"}, {"align-items": "center"}, {"row-gap": "2px"}],
-                "icon": [{"color": LIGHT_FG_JS}, {"width": "28px"}, {"height": "28px"}],
+                "icon": [{"color": "[[[ if (entity && entity.state === 'unavailable') return 'rgba(255,255,255,0.38)'; " + LIGHT_FG_JS[3:] }, {"width": "28px"}, {"height": "28px"}],
                 "name": [{"color": LIGHT_FG_JS}, {"font-family": self.body_font}, {"font-size": "11.5px"}, {"font-weight": "500"}, {"white-space": "normal"}, {"line-height": "1.2"}, {"text-align": "center"}, {"padding": "0 6px"}],
                 "custom_fields": {
                     "pct": [{"color": LIGHT_SUB_FG_JS}, {"font-family": self.body_font}, {"font-size": "10.5px"}, {"font-weight": "500"}, {"align-self": "end"}, {"padding-bottom": "4px"}],
@@ -833,6 +837,111 @@ class HueDashboardBuilder:
                 },
             },
             "card_mod": {"style": ":host { display: block !important; flex: 1 1 0 !important; width: 100% !important; min-width: 0 !important; max-width: none !important; height: 110px !important; } ha-card { width: 100% !important; max-width: none !important; height: 110px !important; box-sizing: border-box !important; }"},
+        }
+
+    def _make_sensor_card(
+        self,
+        primary_entity: str,
+        label: str,
+        battery_entity: str | None,
+        temp_entity: str | None,
+        lux_entity: str | None,
+        icon: str,
+    ) -> dict[str, Any]:
+        triggers = [e for e in (primary_entity, battery_entity, temp_entity, lux_entity) if e]
+        temp_js = f"states['{temp_entity}']" if temp_entity else "null"
+        lux_js = f"states['{lux_entity}']" if lux_entity else "null"
+        bat_js = f"states['{battery_entity}']" if battery_entity else "null"
+        return {
+            "type": "custom:button-card",
+            "entity": primary_entity,
+            "triggers_update": triggers,
+            "name": label,
+            "icon": icon,
+            "show_state": False,
+            "tap_action": {"action": "more-info"},
+            "custom_fields": {
+                "meta": f"""[[[
+                  const parts = [];
+                  if (entity) {{
+                    const dc = entity.attributes.device_class;
+                    if (dc === 'motion' || dc === 'occupancy') parts.push(entity.state === 'on' ? 'Motion' : 'Clear');
+                    else if (dc === 'door' || dc === 'window' || dc === 'opening') parts.push(entity.state === 'on' ? 'Open' : 'Closed');
+                  }}
+                  const t = {temp_js};
+                  if (t && t.state && t.state !== 'unknown' && t.state !== 'unavailable') {{
+                    parts.push(`${{parseFloat(t.state).toFixed(1)}}°`);
+                  }}
+                  const lx = {lux_js};
+                  if (lx && lx.state && lx.state !== 'unknown' && lx.state !== 'unavailable' && parts.length < 2) {{
+                    parts.push(`${{Math.round(parseFloat(lx.state))}} lx`);
+                  }}
+                  return `<span style="color:rgba(255,255,255,0.58);font-size:11.5px;font-weight:400;">${{parts.join(' · ')}}</span>`;
+                ]]]""",
+                "bat": f"""[[[
+                  const bEnt = {bat_js};
+                  const bat = bEnt ? parseInt(bEnt.state) : NaN;
+                  if (isNaN(bat)) return '';
+                  const color = bat <= 15 ? '#ff6b6b' : bat <= 30 ? '#f5b942' : 'rgba(255,255,255,0.52)';
+                  const bIcon = bat <= 15 ? 'mdi:battery-alert' : bat <= 40 ? 'mdi:battery-low' : bat <= 75 ? 'mdi:battery-medium' : 'mdi:battery-high';
+                  return `<span style="display:inline-flex;align-items:center;gap:2px;color:${{color}};font-size:11px;font-weight:500;">
+                    <ha-icon icon="${{bIcon}}" style="--mdc-icon-size:14px;color:${{color}};"></ha-icon>${{bat}}%
+                  </span>`;
+                ]]]""",
+            },
+            "styles": {
+                "card": [
+                    {"background": "linear-gradient(180deg, #353537 0%, #2d2d2f 100%)"}, {"background-repeat": "no-repeat"},
+                    {"border": "none"}, {"box-shadow": "inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 6px rgba(0,0,0,0.30)"},
+                    {"border-radius": "14px"}, {"padding": "16px 14px 14px 14px"}, {"height": "110px"}, {"width": "100%"}, {"box-sizing": "border-box"},
+                ],
+                "grid": [{"grid-template-areas": '"i i" "n n" "meta bat"'}, {"grid-template-columns": "1fr auto"}, {"grid-template-rows": "1fr auto auto"}, {"justify-items": "start"}, {"align-items": "start"}, {"row-gap": "2px"}, {"column-gap": "6px"}],
+                "img_cell": [{"justify-content": "flex-start"}, {"align-items": "flex-start"}, {"width": "100%"}],
+                "icon": [{"color": "[[[ return entity && entity.state === 'on' ? '#5cc2ec' : '#ffffff'; ]]]"}, {"width": "30px"}, {"height": "30px"}, {"justify-self": "start"}, {"align-self": "start"}],
+                "name": [
+                    {"color": "#ffffff"}, {"font-family": self.body_font}, {"font-size": "13px"}, {"font-weight": "600"},
+                    {"justify-self": "start"}, {"text-align": "left"}, {"white-space": "nowrap"}, {"overflow": "hidden"}, {"text-overflow": "ellipsis"}, {"max-width": "100%"},
+                ],
+                "custom_fields": {
+                    "meta": [{"justify-self": "start"}, {"align-self": "center"}],
+                    "bat": [{"justify-self": "end"}, {"align-self": "center"}],
+                },
+            },
+            "card_mod": {"style": ":host { display: block !important; flex: 1 1 0 !important; width: 100% !important; min-width: 0 !important; max-width: none !important; height: 110px !important; } ha-card { width: 100% !important; max-width: none !important; height: 110px !important; box-sizing: border-box !important; }"},
+        }
+
+    def _make_sync_banner(self, sync_entities: list[str]) -> dict[str, Any]:
+        """Compact Hue Sync active indicator (hidden automatically when no sync is streaming)."""
+        sync_json = json.dumps(sync_entities)
+        return {
+            "type": "custom:button-card",
+            "entity": sync_entities[0],
+            "triggers_update": sync_entities,
+            "show_icon": False,
+            "show_name": False,
+            "show_state": False,
+            "tap_action": {"action": "more-info"},
+            "custom_fields": {
+                "banner": f"""[[[
+                  const active = {sync_json}
+                    .map(id => states[id])
+                    .find(s => s && ['streaming', 'active', 'on'].includes(String(s.state).toLowerCase()));
+                  if (!active) return '';
+                  const label = (active.attributes.friendly_name || 'Hue Sync').replace('Hue Bridge Entertainment area ', '');
+                  return `<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:linear-gradient(90deg, rgba(67,233,123,0.22) 0%, rgba(56,182,255,0.22) 50%, rgba(166,77,255,0.22) 100%);border:1px solid rgba(255,255,255,0.12);">
+                    <ha-icon icon="mdi:television-ambient-light" style="--mdc-icon-size:20px;color:#ffffff;"></ha-icon>
+                    <span style="color:#ffffff;font-size:13px;font-weight:600;">Sync active · ${{label}}</span>
+                  </div>`;
+                ]]]"""
+            },
+            "styles": {
+                "card": [
+                    {"background": "transparent"}, {"border": "none"}, {"box-shadow": "none"},
+                    {"padding": f"""[[[ const on = {sync_json}.some(id => states[id] && ['streaming','active','on'].includes(String(states[id].state).toLowerCase())); return on ? '4px 0 6px 0' : '0px'; ]]]"""},
+                    {"display": f"""[[[ const on = {sync_json}.some(id => states[id] && ['streaming','active','on'].includes(String(states[id].state).toLowerCase())); return on ? 'block' : 'none'; ]]]"""},
+                ],
+                "grid": [{"grid-template-areas": '"banner"'}],
+            },
         }
 
     def _make_automation_card(self, switch_entity: str, title: str, subtitle: str, icon: str) -> dict[str, Any]:
@@ -1047,9 +1156,13 @@ class HueDashboardBuilder:
                 "card_mod": {"style": {".": "#root { display: grid !important; grid-auto-flow: column !important; grid-template-rows: 154px !important; grid-auto-columns: 90px !important; grid-template-columns: none !important; gap: 8px !important; overflow-x: auto !important; overflow-y: hidden !important; scrollbar-width: none !important; -webkit-overflow-scrolling: touch !important; } #root > * { width: 100% !important; max-width: none !important; min-width: 0 !important; justify-self: stretch !important; align-self: stretch !important; } #root button-card { width: 100% !important; max-width: none !important; display: block !important; } #root::-webkit-scrollbar { display: none !important; }"}},
             })
 
-        if room["controls"]:
+        if room["controls"] or room.get("sensors"):
             cards.append(self._make_section_label("Controls"))
             ctrl_cards = [self._make_control_card(evs, lbl, bat, ico) for evs, lbl, bat, ico in room["controls"]]
+            ctrl_cards.extend(
+                self._make_sensor_card(pe, lbl, bat, tmp, lux, ico)
+                for pe, lbl, bat, tmp, lux, ico in room.get("sensors", [])
+            )
             cards.append({
                 "type": "grid", "square": False, "columns": 3, "cards": ctrl_cards,
                 "card_mod": {"style": {".": "#root { display: grid !important; grid-auto-flow: column !important; grid-template-rows: 110px !important; grid-auto-columns: 184px !important; grid-template-columns: none !important; gap: 8px !important; overflow-x: auto !important; overflow-y: hidden !important; scrollbar-width: none !important; } #root > * { width: 100% !important; max-width: none !important; min-width: 0 !important; justify-self: stretch !important; align-self: stretch !important; } #root button-card { width: 100% !important; max-width: none !important; display: block !important; } #root::-webkit-scrollbar { display: none !important; }"}},
@@ -1070,9 +1183,12 @@ class HueDashboardBuilder:
 
     def discover(self) -> tuple[
         list[dict[str, Any]],
+        list[dict[str, Any]],
         dict[str, list[tuple[str, str, bool]]],
         list[tuple[list[str], str, str | None, str]],
+        list[tuple[str, str, str | None, str | None, str | None, str]],
         list[tuple[int, str, str, str, str, str | None]],
+        list[str],
     ]:
         """Discover Hue rooms, lights, scenes, switches, and automations natively from HA."""
         states = self.hass.states.async_all()
@@ -1169,6 +1285,7 @@ class HueDashboardBuilder:
                 "icon": icon,
                 "lights": lights,
                 "controls": [],
+                "sensors": [],
                 "automations": [],
                 "scene_group": name,
             }
@@ -1178,30 +1295,133 @@ class HueDashboardBuilder:
                 if aname.lower() == name.lower() or aid == eid.replace("light.", ""):
                     room_by_area[aid] = room
 
-        # 4. Discover ALL Hue switches, tap dials, and smart buttons
+        # 3b. Discover Hue Zones (hue_type == 'zone') when enabled
+        zones: list[dict[str, Any]] = []
+        if self.show_zones:
+            raw_zones = [
+                s for s in states
+                if s.entity_id.startswith("light.")
+                and s.attributes.get("is_hue_group")
+                and s.attributes.get("hue_type") == "zone"
+            ]
+            raw_zones.sort(key=lambda s: s.attributes.get("friendly_name", s.entity_id))
+            used_slugs = {r["slug"] for r in rooms}
+            for zs in raw_zones:
+                eid = zs.entity_id
+                a = zs.attributes
+                name = a.get("friendly_name", eid)
+                ov = self.room_overrides.get(eid, {})
+                base_slug = ov.get("slug", slugify(name))
+                slug = base_slug if base_slug not in used_slugs else f"zone-{base_slug}"
+                used_slugs.add(slug)
+                arch_icon = icon_for_room_archetype(self.bridge_meta.zone_archetypes.get(eid), self.use_hue_icons)
+                icon = ov.get("icon") or arch_icon or guess_room_icon(name, self.use_hue_icons)
+                select_eid = select_by_group.get(name.lower()) or f"select.{slug}_scene"
+                member_eids = [m for m in (a.get("entity_id") or []) if m in state_map]
+                if not member_eids:
+                    names = set(a.get("lights") or [])
+                    member_eids = [
+                        s.entity_id for s in states
+                        if s.entity_id.startswith("light.")
+                        and not s.attributes.get("is_hue_group")
+                        and s.attributes.get("friendly_name") in names
+                    ]
+                z_lights: list[tuple[str, str, str]] = []
+                for m in member_eids:
+                    if m in self.light_overrides:
+                        lbl, ico = self.light_overrides[m]
+                    else:
+                        lbl = state_map[m].attributes.get("friendly_name", m)
+                        ico = icon_for_light_archetype(self.bridge_meta.light_archetypes.get(m), self.use_hue_icons) or guess_light_icon(lbl, self.use_hue_icons)
+                    z_lights.append((m, lbl, ico))
+                zone = {
+                    "slug": slug,
+                    "name": name,
+                    "entity": eid,
+                    "select": select_eid,
+                    "icon": icon,
+                    "lights": z_lights,
+                    "controls": [],
+                    "sensors": [],
+                    "automations": [],
+                    "scene_group": name,
+                }
+                zones.append(zone)
+                room_by_entity[eid] = zone
+
+        # 4. Discover ALL Hue switches, tap dials, smart buttons, and Hue motion/contact sensors
         all_switches: list[tuple[list[str], str, str | None, str]] = []
+        all_sensors: list[tuple[str, str, str | None, str | None, str | None, str]] = []
         for item in dev_reg.devices:
             device = dev_reg.devices[item] if isinstance(item, str) else item
             model = (device.model or "").lower()
-            if not any(k in model for k in ("dimmer", "dial", "button", "tap")):
-                continue
-            dev_name = device.name_by_user or device.name or "Hue Switch"
+            dev_name = device.name_by_user or device.name or "Hue Accessory"
             dev_ents = ents_by_dev.get(device.id, [])
-            evs = sorted(e for e in dev_ents if e.startswith("event.") and e in state_map)
             bat = next((e for e in dev_ents if e.startswith("sensor.") and "battery" in e and e in state_map), None)
-            if not evs:
-                continue
-            ico = guess_switch_icon(device.model, self.use_hue_icons)
-            ctrl_tuple = (evs, dev_name, bat, ico)
-            all_switches.append(ctrl_tuple)
 
-            target_room_eid = self.switch_room_overrides.get(dev_name)
-            if target_room_eid and target_room_eid in room_by_entity:
-                room_by_entity[target_room_eid]["controls"].append(ctrl_tuple)
-            elif device.area_id and device.area_id in room_by_area:
-                room_by_area[device.area_id]["controls"].append(ctrl_tuple)
-            elif (bridge_room := self.bridge_meta.switch_room_map.get(dev_name)) and bridge_room in room_by_entity:
-                room_by_entity[bridge_room]["controls"].append(ctrl_tuple)
+            if any(k in model for k in ("dimmer", "dial", "button", "tap")):
+                evs = sorted(e for e in dev_ents if e.startswith("event.") and e in state_map)
+                if not evs:
+                    continue
+                ico = guess_switch_icon(device.model, self.use_hue_icons)
+                ctrl_tuple = (evs, dev_name, bat, ico)
+                all_switches.append(ctrl_tuple)
+
+                target_room_eid = self.switch_room_overrides.get(dev_name)
+                if target_room_eid and target_room_eid in room_by_entity:
+                    room_by_entity[target_room_eid]["controls"].append(ctrl_tuple)
+                elif device.area_id and device.area_id in room_by_area:
+                    room_by_area[device.area_id]["controls"].append(ctrl_tuple)
+                elif (bridge_room := self.bridge_meta.switch_room_map.get(dev_name)) and bridge_room in room_by_entity:
+                    room_by_entity[bridge_room]["controls"].append(ctrl_tuple)
+                continue
+
+            # Hue Motion / Contact sensors
+            is_hue_dev = any(dom == "hue" for dom, _ in device.identifiers)
+            if is_hue_dev:
+                motion_ent = next(
+                    (
+                        e for e in dev_ents
+                        if e.startswith("binary_sensor.")
+                        and e in state_map
+                        and state_map[e].attributes.get("device_class") in ("motion", "occupancy")
+                    ),
+                    None,
+                )
+                contact_ent = next(
+                    (
+                        e for e in dev_ents
+                        if e.startswith("binary_sensor.")
+                        and e in state_map
+                        and state_map[e].attributes.get("device_class") in ("door", "window", "opening")
+                    ),
+                    None,
+                )
+                primary = motion_ent or contact_ent
+                if primary:
+                    temp_ent = next(
+                        (
+                            e for e in dev_ents
+                            if e.startswith("sensor.")
+                            and e in state_map
+                            and state_map[e].attributes.get("device_class") == "temperature"
+                        ),
+                        None,
+                    )
+                    lux_ent = next(
+                        (
+                            e for e in dev_ents
+                            if e.startswith("sensor.")
+                            and e in state_map
+                            and state_map[e].attributes.get("device_class") == "illuminance"
+                        ),
+                        None,
+                    )
+                    s_ico = "mdi:motion-sensor" if motion_ent else "mdi:door-open"
+                    sensor_tuple = (primary, dev_name, bat, temp_ent, lux_ent, s_ico)
+                    all_sensors.append(sensor_tuple)
+                    if device.area_id and device.area_id in room_by_area:
+                        room_by_area[device.area_id]["sensors"].append(sensor_tuple)
 
         all_switches.sort(
             key=lambda c: (0, self.switch_tab_order.index(c[1]))
@@ -1240,19 +1460,31 @@ class HueDashboardBuilder:
             if room_eid and room_eid in room_by_entity:
                 room_by_entity[room_eid]["automations"].append((eid, title, sub, ico))
 
-        return rooms, scenes_by_group, all_switches, all_automations
+        # 6. Discover Hue Entertainment / Sync area entities
+        sync_entities = sorted(
+            s.entity_id for s in states
+            if "entertainment_area" in s.entity_id
+        )
+
+        return rooms, zones, scenes_by_group, all_switches, all_sensors, all_automations, sync_entities
 
     def build(self) -> tuple[dict[str, Any], dict[str, Any]]:
         """Build the complete Lovelace dashboard config and return (config, summary)."""
-        rooms, scenes_by_group, all_switches, all_automations = self.discover()
+        rooms, zones, scenes_by_group, all_switches, all_sensors, all_automations, sync_entities = self.discover()
         all_room_entities = [r["entity"] for r in rooms]
 
         home_cards: list[dict[str, Any]] = [
             self._make_tab_header("Home", all_room_entities=all_room_entities, show_all_toggle=True),
-            self._make_section_label("Rooms"),
         ]
+        if sync_entities:
+            home_cards.append(self._make_sync_banner(sync_entities))
+        home_cards.append(self._make_section_label("Rooms"))
         for room in rooms:
             home_cards.append(self._make_room_card(room))
+        if zones:
+            home_cards.append(self._make_section_label("Zones"))
+            for zone in zones:
+                home_cards.append(self._make_room_card(zone))
         home_cards.extend([self._make_bottom_spacer(), self._make_bottom_nav("home")])
         home_view = {
             "title": "Home",
@@ -1276,26 +1508,35 @@ class HueDashboardBuilder:
         }
 
         sw_cards = [self._make_control_card(evs, lbl, bat, ico) for evs, lbl, bat, ico in all_switches]
+        switches_stack: list[dict[str, Any]] = [
+            self._make_tab_header("Switches"),
+            self._make_section_label("Hue Dimmer Switches & Buttons"),
+            {
+                "type": "grid", "square": False, "columns": 2, "cards": sw_cards,
+                "card_mod": {"style": "#root > * { width: 100% !important; min-width: 0 !important; justify-self: stretch !important; } #root button-card { width: 100% !important; max-width: none !important; display: block !important; }"},
+            },
+        ]
+        if all_sensors:
+            sensor_cards = [self._make_sensor_card(pe, lbl, bat, tmp, lux, ico) for pe, lbl, bat, tmp, lux, ico in all_sensors]
+            switches_stack.append(self._make_section_label("Sensors"))
+            switches_stack.append({
+                "type": "grid", "square": False, "columns": 2, "cards": sensor_cards,
+                "card_mod": {"style": "#root > * { width: 100% !important; min-width: 0 !important; justify-self: stretch !important; } #root button-card { width: 100% !important; max-width: none !important; display: block !important; }"},
+            })
+        switches_stack.extend([self._make_bottom_spacer(), self._make_bottom_nav("switches")])
         switches_view = {
             "title": "Switches",
             "path": "switches",
             "icon": "mdi:remote",
-            "cards": [{
-                "type": "vertical-stack",
-                "cards": [
-                    self._make_tab_header("Switches"),
-                    self._make_section_label("Hue Dimmer Switches & Buttons"),
-                    {
-                        "type": "grid", "square": False, "columns": 2, "cards": sw_cards,
-                        "card_mod": {"style": "#root > * { width: 100% !important; min-width: 0 !important; justify-self: stretch !important; } #root button-card { width: 100% !important; max-width: none !important; display: block !important; }"},
-                    },
-                    self._make_bottom_spacer(),
-                    self._make_bottom_nav("switches"),
-                ],
-            }],
+            "cards": [{"type": "vertical-stack", "cards": switches_stack}],
         }
 
-        views = [home_view] + [self._make_room_view(r, scenes_by_group) for r in rooms] + [automations_view, switches_view]
+        views = (
+            [home_view]
+            + [self._make_room_view(r, scenes_by_group) for r in rooms]
+            + [self._make_room_view(z, scenes_by_group) for z in zones]
+            + [automations_view, switches_view]
+        )
         config: dict[str, Any] = {"title": self.title, "views": views}
         if self.hide_header:
             config["kiosk_mode"] = {"hide_header": True}
@@ -1304,9 +1545,12 @@ class HueDashboardBuilder:
             "url_path": self.url_path,
             "views": [v["path"] for v in views],
             "rooms": len(rooms),
+            "zones": len(zones),
             "lights": sum(len(r["lights"]) for r in rooms),
             "scenes": sum(len(v) for v in scenes_by_group.values()),
             "switches": len(all_switches),
+            "sensors": len(all_sensors),
             "automations": len(all_automations),
+            "sync_areas": len(sync_entities),
         }
         return config, summary
