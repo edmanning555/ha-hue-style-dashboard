@@ -31,15 +31,15 @@
         "title": "Configure Hue-Style Lighting Dashboard",
         "description": "Update dashboard appearance, spacing, auto-sync, or optional YAML overrides file. Saving immediately re-syncs the dashboard.",
         "data": {
-          "title": "Sidebar title",
-          "icon": "Sidebar icon",
-          "hide_header": "Hide Home Assistant top bar (requires external kiosk-mode card)",
-          "auto_sync": "Auto-sync when devices, entities, or areas change",
-          "status_bar_min_px": "Mobile status bar clearance (px)",
-          "room_top_spacer_px": "Room header spacer height (px)",
-          "overrides_path": "Optional YAML overrides file path (e.g. /config/hue_dashboard_config.yaml)",
-          "wordmark_font": "Header wordmark font stack",
-          "body_font": "Card body font stack"
+          "title": "[%key:component::hue_style_dashboard::config::step::user::data::title%]",
+          "icon": "[%key:component::hue_style_dashboard::config::step::user::data::icon%]",
+          "hide_header": "[%key:component::hue_style_dashboard::config::step::user::data::hide_header%]",
+          "auto_sync": "[%key:component::hue_style_dashboard::config::step::user::data::auto_sync%]",
+          "status_bar_min_px": "[%key:component::hue_style_dashboard::config::step::user::data::status_bar_min_px%]",
+          "room_top_spacer_px": "[%key:component::hue_style_dashboard::config::step::user::data::room_top_spacer_px%]",
+          "overrides_path": "[%key:component::hue_style_dashboard::config::step::user::data::overrides_path%]",
+          "wordmark_font": "[%key:component::hue_style_dashboard::config::step::user::data::wordmark_font%]",
+          "body_font": "[%key:component::hue_style_dashboard::config::step::user::data::body_font%]"
         }
       }
     }

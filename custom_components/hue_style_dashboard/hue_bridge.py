@@ -1,0 +1,366 @@
+"""Read-only Hue Bridge CLIP v2 metadata enrichment for Hue-Style Lighting Dashboard."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+import logging
+from typing import Any
+
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+_LOGGER = logging.getLogger(__name__)
+
+_DAY_ABBR = {
+    "monday": "Mo",
+    "tuesday": "Tu",
+    "wednesday": "We",
+    "thursday": "Th",
+    "friday": "Fr",
+    "saturday": "Sa",
+    "sunday": "Su",
+}
+_WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday"}
+_WEEKENDS = {"saturday", "sunday"}
+
+
+@dataclass
+class HueBridgeMetadata:
+    """Enriched metadata fetched directly from local Hue Bridge(s) via CLIP v2."""
+
+    room_archetypes: dict[str, str] = field(default_factory=dict)
+    light_archetypes: dict[str, str] = field(default_factory=dict)
+    scene_palettes: dict[str, str] = field(default_factory=dict)
+    scene_auto_dynamic: dict[str, bool] = field(default_factory=dict)
+    automation_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
+    switch_room_map: dict[str, str] = field(default_factory=dict)
+
+
+def _xy_to_rgb(x: float, y: float) -> tuple[int, int, int]:
+    """Convert CIE 1931 xy chromaticity to vivid sRGB for scene swatches."""
+    if y <= 0:
+        return (255, 180, 90)
+    z = 1.0 - x - y
+    y_val = 1.0
+    x_val = (y_val / y) * x
+    z_val = (y_val / y) * z
+    r = x_val * 1.656492 - y_val * 0.354851 - z_val * 0.255038
+    g = -x_val * 0.707196 + y_val * 1.655397 + z_val * 0.036152
+    b = x_val * 0.051713 - y_val * 0.121364 + z_val * 1.011530
+    r, g, b = max(0.0, r), max(0.0, g), max(0.0, b)
+    max_c = max(r, g, b)
+    if max_c > 0:
+        r, g, b = r / max_c, g / max_c, b / max_c
+
+    def _gamma(u: float) -> int:
+        v = 12.92 * u if u <= 0.0031308 else (1.055 * (u ** (1.0 / 2.4)) - 0.055)
+        return max(0, min(255, round(v * 255)))
+
+    return (_gamma(r), _gamma(g), _gamma(b))
+
+
+def _mirek_to_rgb(mirek: float) -> tuple[int, int, int]:
+    """Convert Hue mirek colour temperature to sRGB matching our Kelvin ramp."""
+    kelvin = max(2000.0, min(6500.0, 1_000_000.0 / max(153.0, mirek)))
+    stops = [
+        (2000.0, (255, 152, 56)),
+        (2512.0, (255, 198, 108)),
+        (2890.0, (255, 226, 168)),
+        (4000.0, (248, 244, 232)),
+        (6500.0, (196, 232, 255)),
+    ]
+    lo, hi = stops[0], stops[-1]
+    for i in range(len(stops) - 1):
+        if stops[i][0] <= kelvin <= stops[i + 1][0]:
+            lo, hi = stops[i], stops[i + 1]
+            break
+    t = 0.0 if hi[0] == lo[0] else (kelvin - lo[0]) / (hi[0] - lo[0])
+    return (
+        round(lo[1][0] + (hi[1][0] - lo[1][0]) * t),
+        round(lo[1][1] + (hi[1][1] - lo[1][1]) * t),
+        round(lo[1][2] + (hi[1][2] - lo[1][2]) * t),
+    )
+
+
+def _scene_colors_to_gradient(colors: list[tuple[int, int, int]]) -> str | None:
+    """Turn 1..N extracted Hue scene RGB colours into a CSS swatch gradient."""
+    deduped: list[tuple[int, int, int]] = []
+    for c in colors:
+        if not any(
+            ((c[0] - e[0]) ** 2 + (c[1] - e[1]) ** 2 + (c[2] - e[2]) ** 2) ** 0.5 < 28
+            for e in deduped
+        ):
+            deduped.append(c)
+        if len(deduped) >= 4:
+            break
+    if not deduped:
+        return None
+    if len(deduped) == 1:
+        r, g, b = deduped[0]
+        hi = (
+            min(255, round(r + (255 - r) * 0.28)),
+            min(255, round(g + (255 - g) * 0.28)),
+            min(255, round(b + (255 - b) * 0.28)),
+        )
+        lo = (round(r * 0.52), round(g * 0.52), round(b * 0.52))
+        return f"radial-gradient(circle at 30% 30%, rgb({hi[0]},{hi[1]},{hi[2]}), rgb({lo[0]},{lo[1]},{lo[2]}))"
+    if len(deduped) == 2:
+        c1, c2 = deduped[0], deduped[1]
+        return f"radial-gradient(circle at 30% 30%, rgb({c1[0]},{c1[1]},{c1[2]}), rgb({c2[0]},{c2[1]},{c2[2]}))"
+    stops = ", ".join(
+        f"rgb({c[0]},{c[1]},{c[2]}) {round(i * 100 / (len(deduped) - 1))}%"
+        for i, c in enumerate(deduped)
+    )
+    return f"linear-gradient(135deg, {stops})"
+
+
+def _format_days(days: list[str] | None) -> str:
+    if not days:
+        return ""
+    lower = [d.lower() for d in days]
+    day_set = set(lower)
+    if len(day_set) == 7:
+        return "Every day"
+    if day_set == _WEEKDAYS:
+        return "Weekdays"
+    if day_set == _WEEKENDS:
+        return "Weekends"
+    return ", ".join(_DAY_ABBR.get(d, d[:2].title()) for d in lower)
+
+
+def _extract_seconds(val: Any) -> int | None:
+    """Extract duration in seconds from either a CLIP v2 dict ({'seconds': N}) or a number."""
+    if isinstance(val, dict):
+        if "seconds" in val:
+            return int(val["seconds"])
+        if "minutes" in val:
+            return int(val["minutes"]) * 60
+        return None
+    if isinstance(val, (int, float)):
+        return int(val)
+    return None
+
+
+def _parse_behavior_automation(
+    item: dict[str, Any],
+    room_uuid_to_entity: dict[str, str],
+) -> dict[str, Any]:
+    """Extract display title, subtitle, icon, and room entity from a CLIP v2 behavior_instance."""
+    raw_name = (item.get("metadata") or {}).get("name") or "Hue Routine"
+    cfg = item.get("configuration") or {}
+
+    # Target room
+    room_eid: str | None = None
+    for where in cfg.get("where") or []:
+        grp = where.get("group") or {}
+        if grp.get("rid") in room_uuid_to_entity:
+            room_eid = room_uuid_to_entity[grp["rid"]]
+            break
+
+    # Schedule / timing
+    when = cfg.get("when") or {}
+    time_point = when.get("time_point") or {}
+    tp_type = time_point.get("type")
+    days_str = _format_days(when.get("recurrence_days"))
+
+    title = raw_name
+    subtitle = days_str or "Hue Bridge routine"
+    icon: str | None = None
+
+    if tp_type == "time":
+        t = time_point.get("time") or {}
+        if "hour" in t and "minute" in t:
+            hhmm = f"{int(t['hour']):02d}:{int(t['minute']):02d}"
+            if hhmm not in title:
+                title = f"{hhmm} • {title}"
+    elif tp_type in ("sunset", "sunrise"):
+        offset = (time_point.get("offset") or {}).get("minutes")
+        if offset is not None and int(offset) != 0:
+            mins = abs(int(offset))
+            rel = "before" if int(offset) < 0 else "after"
+            parts = [f"{mins} min {rel} {tp_type}"]
+        else:
+            parts = [tp_type.title()]
+        if days_str:
+            parts.append(days_str)
+        subtitle = " • ".join(parts)
+        icon = "mdi:weather-sunset" if tp_type == "sunset" else "mdi:weather-sunrise"
+
+    if (fade_out := _extract_seconds(cfg.get("fade_out_duration"))):
+        mins = max(1, round(fade_out / 60))
+        if f"{mins} min" not in title.lower():
+            title = f"{mins} min • {title}"
+        subtitle = "Fade to off"
+        icon = "mdi:sleep"
+    elif _extract_seconds(cfg.get("fade_in_duration")):
+        icon = icon or "mdi:weather-sunset-up"
+    elif (dur := _extract_seconds(cfg.get("duration"))) and not tp_type:
+        mm, ss = divmod(dur, 60)
+        hhmm = f"{mm:02d}:{ss:02d}"
+        if hhmm not in title:
+            title = f"{hhmm} • {title}"
+        icon = icon or "mdi:bell-ring-outline"
+
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "icon": icon,
+        "room": room_eid,
+    }
+
+
+async def _fetch_json(session: Any, url: str, api_key: str) -> list[dict[str, Any]]:
+    try:
+        async with session.get(url, headers={"hue-application-key": api_key}, timeout=5) as resp:
+            if resp.status >= 300:
+                return []
+            body = await resp.json()
+            return list(body.get("data") or [])
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Hue CLIP v2 GET %s skipped: %s", url, err)
+        return []
+
+
+async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetadata:
+    """Fetch room/light archetypes, scene palettes/auto_dynamic, automations, and switch rooms."""
+    meta = HueBridgeMetadata()
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+
+    # Index Hue entities by config_entry_id -> (domain, unique_id) -> entity_id
+    by_cfg: dict[str, dict[tuple[str, str], str]] = {}
+    for entry in ent_reg.entities.values():
+        if entry.platform == "hue" and entry.config_entry_id and entry.unique_id:
+            by_cfg.setdefault(entry.config_entry_id, {})[(entry.domain, entry.unique_id)] = entry.entity_id
+
+    if not by_cfg:
+        return meta
+
+    # Index Hue device UUID -> HA device display name (for switch_room_map)
+    hue_dev_uuid_to_name: dict[str, str] = {}
+    for item in dev_reg.devices:
+        device = dev_reg.devices[item] if isinstance(item, str) else item
+        dev_name = device.name_by_user or device.name
+        if not dev_name:
+            continue
+        for domain, ident in device.identifiers:
+            if domain == "hue":
+                hue_dev_uuid_to_name[ident] = dev_name
+
+    session = async_get_clientsession(hass, verify_ssl=False)
+
+    for cfg_id, ent_map in by_cfg.items():
+        cfg_entry = hass.config_entries.async_get_entry(cfg_id)
+        if not cfg_entry:
+            continue
+        host = cfg_entry.data.get(CONF_HOST)
+        api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
+        if not host or not api_key:
+            continue
+
+        base = f"https://{host}/clip/v2/resource"
+        rooms_data, lights_data, scenes_data, behaviors_data = await asyncio.gather(
+            _fetch_json(session, f"{base}/room", api_key),
+            _fetch_json(session, f"{base}/light", api_key),
+            _fetch_json(session, f"{base}/scene", api_key),
+            _fetch_json(session, f"{base}/behavior_instance", api_key),
+        )
+
+        # 1. Room archetypes & room UUID -> HA room light entity
+        room_uuid_to_entity: dict[str, str] = {}
+        for r in rooms_data:
+            room_uuid = r.get("id")
+            archetype = (r.get("metadata") or {}).get("archetype")
+            grouped_rid = next(
+                (s.get("rid") for s in (r.get("services") or []) if s.get("rtype") == "grouped_light"),
+                None,
+            )
+            if not grouped_rid:
+                continue
+            room_eid = ent_map.get(("light", grouped_rid))
+            if not room_eid:
+                continue
+            if room_uuid:
+                room_uuid_to_entity[room_uuid] = room_eid
+            if archetype:
+                meta.room_archetypes[room_eid] = archetype
+
+        # 2. Light fixture archetypes
+        for lt in lights_data:
+            lt_id = lt.get("id")
+            archetype = (lt.get("metadata") or {}).get("archetype")
+            if lt_id and archetype:
+                lt_eid = ent_map.get(("light", lt_id))
+                if lt_eid:
+                    meta.light_archetypes[lt_eid] = archetype
+
+        # 3. Scene palettes + auto_dynamic
+        for sc in scenes_data:
+            sc_id = sc.get("id")
+            sc_eid = ent_map.get(("scene", sc_id)) if sc_id else None
+            if not sc_eid:
+                continue
+            if sc.get("auto_dynamic") is True:
+                meta.scene_auto_dynamic[sc_eid] = True
+            colors: list[tuple[int, int, int]] = []
+            pal = sc.get("palette") or {}
+            for col in pal.get("color") or []:
+                xy = (col.get("color") or {}).get("xy")
+                if xy and "x" in xy and "y" in xy:
+                    colors.append(_xy_to_rgb(float(xy["x"]), float(xy["y"])))
+            if not colors:
+                for ct in pal.get("color_temperature") or []:
+                    mirek = (ct.get("color_temperature") or {}).get("mirek")
+                    if mirek:
+                        colors.append(_mirek_to_rgb(float(mirek)))
+            if not colors:
+                for act in sc.get("actions") or []:
+                    a = act.get("action") or {}
+                    xy = (a.get("color") or {}).get("xy")
+                    if xy and "x" in xy and "y" in xy:
+                        colors.append(_xy_to_rgb(float(xy["x"]), float(xy["y"])))
+                    else:
+                        mirek = (a.get("color_temperature") or {}).get("mirek")
+                        if mirek:
+                            colors.append(_mirek_to_rgb(float(mirek)))
+            grad = _scene_colors_to_gradient(colors)
+            if grad:
+                meta.scene_palettes[sc_eid] = grad
+
+        # 4 & 5. Automations + Switch -> Room mapping from behavior_instance
+        for bh in behaviors_data:
+            bh_id = bh.get("id")
+            cfg = bh.get("configuration") or {}
+
+            # Automation routine entity (switch.automation_*)
+            sw_eid = ent_map.get(("switch", bh_id)) if bh_id else None
+            if sw_eid:
+                meta.automation_meta[sw_eid] = _parse_behavior_automation(bh, room_uuid_to_entity)
+
+            # Switch / dimmer / button -> target room mapping
+            source = cfg.get("source") or {}
+            if source.get("rtype") == "device" and source.get("rid") in hue_dev_uuid_to_name:
+                dev_name = hue_dev_uuid_to_name[source["rid"]]
+                if dev_name not in meta.switch_room_map:
+                    for where in cfg.get("where") or []:
+                        grp = where.get("group") or {}
+                        if grp.get("rid") in room_uuid_to_entity:
+                            meta.switch_room_map[dev_name] = room_uuid_to_entity[grp["rid"]]
+                            break
+                # Tap dial switches store per-button targets under configuration.buttons
+                if dev_name not in meta.switch_room_map and isinstance(cfg.get("buttons"), dict):
+                    for btn_cfg in cfg["buttons"].values():
+                        if not isinstance(btn_cfg, dict):
+                            continue
+                        for where in btn_cfg.get("where") or []:
+                            grp = where.get("group") or {}
+                            if grp.get("rid") in room_uuid_to_entity:
+                                meta.switch_room_map[dev_name] = room_uuid_to_entity[grp["rid"]]
+                                break
+                        if dev_name in meta.switch_room_map:
+                            break
+
+    return meta

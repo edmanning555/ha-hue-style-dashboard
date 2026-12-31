@@ -70,6 +70,7 @@ from .const import (
     SYNC_DEBOUNCE_SECONDS,
 )
 from .dashboard import HueDashboardBuilder
+from .hue_bridge import async_fetch_hue_bridge_metadata
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -180,9 +181,24 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
         raise RuntimeError("Lovelace integration is not loaded")
 
     _missing, has_hue_icons = await _async_check_frontend_resources(hass)
+    bridge_meta = await async_fetch_hue_bridge_metadata(hass)
 
-    builder = HueDashboardBuilder(hass, options, overrides, use_hue_icons=has_hue_icons)
+    builder = HueDashboardBuilder(
+        hass,
+        options,
+        overrides,
+        use_hue_icons=has_hue_icons,
+        bridge_meta=bridge_meta,
+    )
     config, summary = builder.build()
+    summary["hue_enriched"] = {
+        "room_archetypes": len(bridge_meta.room_archetypes),
+        "light_archetypes": len(bridge_meta.light_archetypes),
+        "scene_palettes": len(bridge_meta.scene_palettes),
+        "scene_auto_dynamic": len(bridge_meta.scene_auto_dynamic),
+        "automations": len(bridge_meta.automation_meta),
+        "switch_rooms": len(bridge_meta.switch_room_map),
+    }
 
     if url_path not in lovelace_data.dashboards:
         dashboards_collection = DashboardsCollection(hass)

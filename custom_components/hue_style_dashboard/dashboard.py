@@ -33,6 +33,85 @@ from .const import (
     SERVICE_TOGGLE_ALL,
     SERVICE_TOGGLE_ROOM,
 )
+from .hue_bridge import HueBridgeMetadata
+
+ROOM_ARCHETYPE_ICONS: dict[str, tuple[str, str]] = {
+    "living_room": ("hue:room-living", "mdi:sofa"),
+    "lounge": ("hue:room-living", "mdi:sofa"),
+    "kitchen": ("hue:room-kitchen", "mdi:pot-steam"),
+    "dining": ("hue:room-dining", "mdi:silverware-fork-knife"),
+    "bedroom": ("hue:room-bedroom", "mdi:bed"),
+    "guest_room": ("hue:room-bedroom", "mdi:bed"),
+    "kids_bedroom": ("mdi:teddy-bear", "mdi:teddy-bear"),
+    "nursery": ("mdi:teddy-bear", "mdi:teddy-bear"),
+    "bathroom": ("hue:room-bathroom", "mdi:shower"),
+    "toilet": ("hue:room-bathroom", "mdi:toilet"),
+    "office": ("hue:room-office", "mdi:desk"),
+    "computer": ("hue:room-office", "mdi:desk"),
+    "hallway": ("hue:room-hallway", "mdi:door-open"),
+    "staircase": ("hue:room-staircase", "mdi:stairs"),
+    "garage": ("hue:room-garage", "mdi:garage"),
+    "garden": ("mdi:forest", "mdi:forest"),
+    "terrace": ("mdi:forest", "mdi:forest"),
+    "balcony": ("mdi:forest", "mdi:balcony"),
+    "porch": ("hue:room-frontdoor", "mdi:door"),
+    "front_door": ("hue:room-frontdoor", "mdi:door"),
+    "gym": ("hue:room-gym", "mdi:dumbbell"),
+    "recreation": ("hue:room-recreation", "mdi:gamepad-variant"),
+    "tv": ("hue:room-tv", "mdi:television"),
+    "music": ("hue:room-music", "mdi:music"),
+    "laundry_room": ("hue:room-laundry", "mdi:washing-machine"),
+    "storage": ("hue:room-storage", "mdi:archive"),
+    "closet": ("hue:room-closet", "mdi:wardrobe"),
+    "attic": ("hue:room-attic", "mdi:home-roof"),
+}
+
+LIGHT_ARCHETYPE_ICONS: dict[str, tuple[str, str]] = {
+    "hue_iris": ("hue:iris", "mdi:lamp"),
+    "hue_bloom": ("hue:bloom", "mdi:lamp"),
+    "hue_lily": ("hue:lily", "mdi:spotlight-beam"),
+    "hue_play": ("hue:play-bar", "mdi:led-strip"),
+    "hue_go": ("hue:go", "mdi:lamp"),
+    "hue_lightstrip": ("hue:lightstrip", "mdi:led-strip-variant"),
+    "hue_lightstrip_tv": ("hue:lightstrip", "mdi:led-strip-variant"),
+    "hue_lightstrip_pc": ("hue:lightstrip", "mdi:led-strip-variant"),
+    "hue_signe": ("hue:floor-shade", "mdi:floor-lamp"),
+    "hue_tube": ("hue:lightstrip", "mdi:lightbulb-fluorescent-tube"),
+    "ceiling_round": ("hue:ceiling-round", "mdi:ceiling-light"),
+    "ceiling_square": ("hue:ceiling-square", "mdi:ceiling-light"),
+    "ceiling_horizontal": ("hue:ceiling-round", "mdi:ceiling-light"),
+    "ceiling_tube": ("hue:ceiling-round", "mdi:ceiling-light"),
+    "rec_ceiling": ("hue:recessed-ceiling", "mdi:ceiling-light"),
+    "spot_bulb": ("hue:bulb-spot", "mdi:spotlight"),
+    "flood_bulb": ("hue:bulb-flood", "mdi:spotlight-beam"),
+    "pendant_round": ("hue:pendant-round", "mdi:ceiling-light-outline"),
+    "pendant_long": ("hue:pendant-long", "mdi:ceiling-light-outline"),
+    "table_shade": ("hue:desk-lamp", "mdi:lamp"),
+    "table_wash": ("hue:desk-lamp", "mdi:lamp"),
+    "floor_shade": ("hue:floor-shade", "mdi:floor-lamp"),
+    "floor_lantern": ("hue:floor-lantern", "mdi:floor-lamp"),
+    "wall_lantern": ("hue:wall-lantern", "mdi:wall-sconce"),
+    "wall_shade": ("hue:wall-shade", "mdi:wall-sconce"),
+    "candle_bulb": ("hue:bulb-candle", "mdi:candle"),
+    "classic_bulb": ("hue:bulb-classic", "mdi:lightbulb"),
+    "sultan_bulb": ("hue:bulb-classic", "mdi:lightbulb"),
+    "vintage_bulb": ("hue:bulb-filament", "mdi:lightbulb-outline"),
+    "plug": ("hue:plug", "mdi:power-socket-eu"),
+}
+
+
+def icon_for_room_archetype(archetype: str | None, use_hue_icons: bool) -> str | None:
+    if not archetype or archetype not in ROOM_ARCHETYPE_ICONS:
+        return None
+    hue_ico, mdi_ico = ROOM_ARCHETYPE_ICONS[archetype]
+    return hue_ico if use_hue_icons else mdi_ico
+
+
+def icon_for_light_archetype(archetype: str | None, use_hue_icons: bool) -> str | None:
+    if not archetype or archetype not in LIGHT_ARCHETYPE_ICONS:
+        return None
+    hue_ico, mdi_ico = LIGHT_ARCHETYPE_ICONS[archetype]
+    return hue_ico if use_hue_icons else mdi_ico
 
 
 def slugify(text: str) -> str:
@@ -150,7 +229,7 @@ SCENE_STYLES: dict[str, tuple[str, str, str]] = {
     "arctic aurora": ("radial-gradient(circle at 30% 30%, #43e97b, #38b6ff)", "#165947", "mdi:aurora"),
     "soho": ("linear-gradient(135deg, #43e97b 0%, #38b6ff 28%, #a64dff 62%, #ff2e88 100%)", "linear-gradient(135deg, #3fd0c9 0%, #8f2eff 52%, #e61c72 100%)", "mdi:city-variant"),
     "amber bloom": ("radial-gradient(circle at 30% 30%, #ffb347, #b84a14)", "linear-gradient(135deg, #ff9933 0%, #b84a14 100%)", "mdi:flower-outline"),
-    "dreamy dusk": ("radial-gradient(circle at 30% 30%, #c471ed, #47286e)", "linear-gradient(135deg, #9d50bb 0%, #47286e 100%)", "mdi:star-four-points"),
+    "dreamy dusk": ("radial-gradient(circle at 30% 30%, #ff6b8b, #b35a38)", "linear-gradient(180deg, #ff6b7a 0%, #c9684b 52%, #7a4224 100%)", "mdi:star-four-points"),
     "arise": ("radial-gradient(circle at 30% 30%, #ffd280, #5da9e9)", "#5f4c28", "mdi:weather-sunrise"),
     "blossom": ("radial-gradient(circle at 30% 30%, #ffb7c5, #d46a8c)", "#6e3448", "mdi:flower-tulip"),
     "baby's breath": ("radial-gradient(circle at 30% 30%, #f3f7ff, #ffd6e0)", "#5c5966", "mdi:dots-grid"),
@@ -313,9 +392,12 @@ class HueDashboardBuilder:
         options: dict[str, Any],
         overrides: dict[str, Any] | None = None,
         use_hue_icons: bool = True,
+        bridge_meta: HueBridgeMetadata | None = None,
     ) -> None:
         self.hass = hass
         self.use_hue_icons = use_hue_icons
+        self.bridge_meta: HueBridgeMetadata = bridge_meta or HueBridgeMetadata()
+        self.scene_palettes: dict[str, str] = self.bridge_meta.scene_palettes
         cfg = overrides or {}
         dash_cfg = cfg.get("dashboard") or {}
 
@@ -515,13 +597,58 @@ class HueDashboardBuilder:
         member_entities: list[str] | None = None,
     ) -> dict[str, Any]:
         key = scene_label.strip().lower()
-        circle_bg, active_bg, icon = SCENE_STYLES.get(key, DEFAULT_SCENE_STYLE)
+        fallback_circle_bg, active_bg, icon = SCENE_STYLES.get(key, DEFAULT_SCENE_STYLE)
+        circle_bg = self.scene_palettes.get(scene_entity, fallback_circle_bg)
         safe_label = scene_label.replace("'", "\\'")
         is_solid_dot = icon == "mdi:circle"
         member_ids = member_entities or []
         triggers = [select_entity, scene_entity, room_entity] + member_ids
         active_bg_css = active_bg if "gradient" in active_bg else f"linear-gradient(180deg, {active_bg} 0%, #312316 100%)"
         dyn_flag = "true" if is_dynamic else "false"
+        auto_dyn_flag = "true" if self.bridge_meta.scene_auto_dynamic.get(scene_entity) else "false"
+        room_members_json = json.dumps(member_ids)
+        active_card_bg_js = f"""[[[
+          if (!entity || entity.state !== '{safe_label}') {{
+            return 'linear-gradient(180deg, #3c3a37 0%, #33312e 100%)';
+          }}
+          const roomEnt = states['{room_entity}'];
+          if (!roomEnt || roomEnt.state !== 'on') {{
+            return '{active_bg_css}';
+          }}
+          {_HUE_COLOR_HELPERS_JS}
+          const memberIds = {room_members_json};
+          const onMembers = memberIds
+            .map((id) => states[id])
+            .filter((s) => s && s.state === 'on' && (s.attributes.rgb_color || s.attributes.color_temp_kelvin != null));
+          if (onMembers.length >= 2) {{
+            const cols = onMembers.map(rawRGB).reverse();
+            let maxD = 0;
+            for (let i = 0; i < cols.length; i++) {{
+              for (let j = i + 1; j < cols.length; j++) {{
+                maxD = Math.max(maxD, dist(cols[i], cols[j]));
+              }}
+            }}
+            if (maxD > 35) {{
+              const stops = cols.map((c, idx) => {{
+                const pct = Math.round((idx / (cols.length - 1)) * 100);
+                return `${{rgbCss(c)}} ${{pct}}%`;
+              }}).join(', ');
+              return `linear-gradient(180deg, rgba(0,0,0,0.02) 0%, rgba(0,0,0,0.14) 52%, rgba(0,0,0,0.44) 100%), linear-gradient(90deg, ${{stops}})`;
+            }}
+          }}
+          if (isCTEntity(roomEnt)) {{
+            const [top, mid, bot] = kelvinTriple(roomEnt.attributes.color_temp_kelvin);
+            return `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+          }}
+          const rgb = roomEnt.attributes.rgb_color;
+          if (rgb) {{
+            const top = [Math.min(255, Math.round(rgb[0] + (255 - rgb[0]) * 0.12)), Math.min(255, Math.round(rgb[1] + (255 - rgb[1]) * 0.12)), Math.min(255, Math.round(rgb[2] + (255 - rgb[2]) * 0.12))];
+            const mid = [Math.round(rgb[0] * 0.70), Math.round(rgb[1] * 0.70), Math.round(rgb[2] * 0.70)];
+            const bot = [Math.round(rgb[0] * 0.36), Math.round(rgb[1] * 0.36), Math.round(rgb[2] * 0.36)];
+            return `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+          }}
+          return '{active_bg_css}';
+        ]]]"""
         return {
             "type": "custom:button-card",
             "entity": select_entity,
@@ -537,8 +664,10 @@ class HueDashboardBuilder:
                     "dynamic": f"""[[[
                       const isActive = entity && entity.state === '{safe_label}';
                       const canDyn = {dyn_flag} || (states['{scene_entity}'] && states['{scene_entity}'].attributes.is_dynamic === true);
-                      const isPlaying = {json.dumps(member_ids)}.some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette');
-                      return (isActive && canDyn && !isPlaying);
+                      const autoDyn = {auto_dyn_flag};
+                      const isPlaying = {room_members_json}.some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette');
+                      if (!isActive) return (autoDyn && canDyn);
+                      return (canDyn && !isPlaying);
                     ]]]"""
                 },
             },
@@ -546,27 +675,30 @@ class HueDashboardBuilder:
                 "swatch": f"""[[[
                   const isActive = entity && entity.state === '{safe_label}';
                   const canDyn = {dyn_flag} || (states['{scene_entity}'] && states['{scene_entity}'].attributes.is_dynamic === true);
-                  const isPlaying = {json.dumps(member_ids)}.some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette');
+                  const isPlaying = {room_members_json}.some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette');
                   if (isActive && canDyn) {{
-                    const playIcon = isPlaying ? 'mdi:stop' : 'mdi:play';
-                    const glow = isPlaying ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.22)';
-                    return `<div style="width:46px;height:46px;border-radius:50%;background:${{glow}};backdrop-filter:blur(6px);border:1.5px solid rgba(255,255,255,0.55);box-shadow:0 3px 12px rgba(0,0,0,0.38);display:flex;align-items:center;justify-content:center;">
-                      <ha-icon icon="${{playIcon}}" style="--mdc-icon-size:26px;color:#ffffff;margin-left:${{isPlaying ? '0px' : '2px'}};"></ha-icon>
-                    </div>`;
+                    const discBg = isPlaying ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.24)';
+                    const svg = isPlaying
+                      ? `<svg viewBox="0 0 24 24" width="21" height="21" style="display:block;"><rect x="5" y="5" width="14" height="14" rx="3.2" fill="#ffffff"/></svg>`
+                      : `<svg viewBox="0 0 24 24" width="26" height="26" style="display:block;transform:translateX(1.5px);"><path fill="#ffffff" d="M8.5 5.14c-1.08-.65-2.5.12-2.5 1.38v10.96c0 1.26 1.42 2.03 2.5 1.38l9.14-5.48c1.05-.63 1.05-2.13 0-2.76L8.5 5.14z"/></svg>`;
+                    return `<div style="width:46px;height:46px;border-radius:50%;background:${{discBg}};box-shadow:0 4px 12px rgba(0,0,0,0.30);display:flex;align-items:center;justify-content:center;">${{svg}}</div>`;
                   }}
                   const inner = {'""' if is_solid_dot else f'`<ha-icon icon="{icon}" style="--mdc-icon-size:22px;color:rgba(255,255,255,0.92);filter:drop-shadow(0 1px 2px rgba(0,0,0,0.35));"></ha-icon>`'};
-                  return `<div style="width:46px;height:46px;border-radius:50%;background:{circle_bg};box-shadow:0 3px 10px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;">${{inner}}</div>`;
+                  return `<div style="width:46px;height:46px;border-radius:50%;background:{circle_bg};box-shadow:0 4px 12px rgba(0,0,0,0.30);display:flex;align-items:center;justify-content:center;">${{inner}}</div>`;
                 ]]]"""
             },
             "styles": {
                 "card": [
-                    {"background": f"""[[[ return entity && entity.state === '{safe_label}' ? '{active_bg_css}' : 'linear-gradient(180deg, #3c3a37 0%, #33312e 100%)'; ]]]"""},
+                    {"background": active_card_bg_js},
                     {"background-repeat": "no-repeat"},
                     {"border": "none"},
-                    {"box-shadow": f"""[[[ return entity && entity.state === '{safe_label}' ? 'inset 0 1px 0 rgba(255,255,255,0.22), 0 4px 16px rgba(0,0,0,0.42)' : 'inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 6px rgba(0,0,0,0.28)'; ]]]"""},
+                    {"box-shadow": f"""[[[ return entity && entity.state === '{safe_label}' ? 'inset 0 1px 0 rgba(255,255,255,0.16), 0 4px 14px rgba(0,0,0,0.38)' : 'inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 6px rgba(0,0,0,0.28)'; ]]]"""},
                     {"border-radius": "10px"}, {"padding": "12px 6px 10px 6px"}, {"height": "102px"}, {"width": "100%"}, {"box-sizing": "border-box"},
                 ],
                 "grid": [{"grid-template-areas": '"swatch" "n"'}, {"grid-template-rows": "1fr 22px"}, {"justify-items": "center"}, {"align-items": "center"}, {"row-gap": "6px"}],
+                "custom_fields": {
+                    "swatch": [{"overflow": "visible"}, {"display": "flex"}, {"align-items": "center"}, {"justify-content": "center"}],
+                },
                 "name": [
                     {"color": "#ffffff"}, {"font-family": self.body_font}, {"font-size": "12px"}, {"font-weight": "500"},
                     {"white-space": "nowrap"}, {"overflow": "hidden"}, {"text-overflow": "ellipsis"}, {"max-width": "100%"}, {"text-align": "center"},
@@ -998,7 +1130,8 @@ class HueDashboardBuilder:
             name = a.get("friendly_name", eid)
             ov = self.room_overrides.get(eid, {})
             slug = ov.get("slug", slugify(name))
-            icon = ov.get("icon", guess_room_icon(name, self.use_hue_icons))
+            arch_icon = icon_for_room_archetype(self.bridge_meta.room_archetypes.get(eid), self.use_hue_icons)
+            icon = ov.get("icon") or arch_icon or guess_room_icon(name, self.use_hue_icons)
             select_eid = select_by_group.get(name.lower()) or f"select.{slug}_scene"
 
             member_eids = [m for m in (a.get("entity_id") or []) if m in state_map]
@@ -1022,7 +1155,7 @@ class HueDashboardBuilder:
                     lbl, ico = self.light_overrides[m]
                 else:
                     lbl = state_map[m].attributes.get("friendly_name", m)
-                    ico = guess_light_icon(lbl, self.use_hue_icons)
+                    ico = icon_for_light_archetype(self.bridge_meta.light_archetypes.get(m), self.use_hue_icons) or guess_light_icon(lbl, self.use_hue_icons)
                 lights.append((m, lbl, ico))
             for extra in self.extra_room_lights.get(eid, []):
                 if extra[0] in state_map:
@@ -1067,6 +1200,8 @@ class HueDashboardBuilder:
                 room_by_entity[target_room_eid]["controls"].append(ctrl_tuple)
             elif device.area_id and device.area_id in room_by_area:
                 room_by_area[device.area_id]["controls"].append(ctrl_tuple)
+            elif (bridge_room := self.bridge_meta.switch_room_map.get(dev_name)) and bridge_room in room_by_entity:
+                room_by_entity[bridge_room]["controls"].append(ctrl_tuple)
 
         all_switches.sort(
             key=lambda c: (0, self.switch_tab_order.index(c[1]))
@@ -1082,6 +1217,15 @@ class HueDashboardBuilder:
                 continue
             if eid in self.automation_overrides:
                 title, sub, ico, room_eid, order = self.automation_overrides[eid]
+            elif (bm := self.bridge_meta.automation_meta.get(eid)):
+                title = bm["title"]
+                sub = bm["subtitle"]
+                ico = bm["icon"] or guess_automation_icon(title)
+                room_eid = bm["room"] or next(
+                    (r["entity"] for r in rooms if r["name"].lower().split("'")[0] in title.lower()),
+                    None,
+                )
+                order = 999
             else:
                 raw_name = s.attributes.get("friendly_name", eid).replace("Hue Bridge Automation:", "").strip()
                 title, sub, ico, order = raw_name, "Hue Bridge routine", guess_automation_icon(raw_name), 999
