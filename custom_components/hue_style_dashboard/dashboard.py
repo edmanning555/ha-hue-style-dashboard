@@ -298,7 +298,7 @@ class HueDashboardBuilder:
         room_members_json = json.dumps(member_ids)
         active_card_bg_js = f"""[[[
           if (!entity || entity.state !== '{safe_label}') {{
-            return 'linear-gradient(180deg, #3c3a37 0%, #33312e 100%)';
+            return '#2c2d30';
           }}
           const roomEnt = states['{room_entity}'];
           if (!roomEnt || roomEnt.state !== 'on') {{
@@ -368,10 +368,10 @@ class HueDashboardBuilder:
                     const svg = isPlaying
                       ? `<svg viewBox="0 0 24 24" width="21" height="21" style="display:block;"><rect x="5" y="5" width="14" height="14" rx="3.2" fill="#ffffff"/></svg>`
                       : `<svg viewBox="0 0 24 24" width="26" height="26" style="display:block;transform:translateX(1.5px);"><path fill="#ffffff" d="M8.5 5.14c-1.08-.65-2.5.12-2.5 1.38v10.96c0 1.26 1.42 2.03 2.5 1.38l9.14-5.48c1.05-.63 1.05-2.13 0-2.76L8.5 5.14z"/></svg>`;
-                    return `<div style="width:46px;height:46px;border-radius:50%;background:${{discBg}};box-shadow:0 4px 12px rgba(0,0,0,0.30);display:flex;align-items:center;justify-content:center;">${{svg}}</div>`;
+                    return `<div style="width:50px;height:50px;border-radius:50%;background:${{discBg}};box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">${{svg}}</div>`;
                   }}
-                  const inner = {'""' if is_solid_dot else f'`<ha-icon icon="{icon}" style="--mdc-icon-size:22px;color:rgba(255,255,255,0.92);filter:drop-shadow(0 1px 2px rgba(0,0,0,0.35));"></ha-icon>`'};
-                  return `<div style="width:46px;height:46px;border-radius:50%;background:{circle_bg};box-shadow:0 4px 12px rgba(0,0,0,0.30);display:flex;align-items:center;justify-content:center;">${{inner}}</div>`;
+                  const inner = {'""' if is_solid_dot else f'`<ha-icon icon="{icon}" style="--mdc-icon-size:24px;color:#ffffff;"></ha-icon>`'};
+                  return `<div style="width:50px;height:50px;border-radius:50%;background:{circle_bg};box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">${{inner}}</div>`;
                 ]]]"""
             },
             "styles": {
@@ -379,19 +379,19 @@ class HueDashboardBuilder:
                     {"background": active_card_bg_js},
                     {"background-repeat": "no-repeat"},
                     {"border": "none"},
-                    {"box-shadow": f"""[[[ return entity && entity.state === '{safe_label}' ? 'inset 0 1px 0 rgba(255,255,255,0.16), 0 4px 14px rgba(0,0,0,0.38)' : 'inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 6px rgba(0,0,0,0.28)'; ]]]"""},
-                    {"border-radius": "10px"}, {"padding": "12px 6px 10px 6px"}, {"height": "102px"}, {"width": "100%"}, {"box-sizing": "border-box"},
+                    {"box-shadow": f"""[[[ return entity && entity.state === '{safe_label}' ? 'inset 0 1px 0 rgba(255,255,255,0.14), 0 4px 12px rgba(0,0,0,0.34)' : 'none'; ]]]"""},
+                    {"border-radius": "12px"}, {"padding": "14px 6px 12px 6px"}, {"height": "108px"}, {"width": "100%"}, {"box-sizing": "border-box"},
                 ],
-                "grid": [{"grid-template-areas": '"swatch" "n"'}, {"grid-template-rows": "1fr 22px"}, {"justify-items": "center"}, {"align-items": "center"}, {"row-gap": "6px"}],
+                "grid": [{"grid-template-areas": '"swatch" "n"'}, {"grid-template-rows": "1fr 22px"}, {"justify-items": "center"}, {"align-items": "center"}, {"row-gap": "8px"}],
                 "custom_fields": {
                     "swatch": [{"overflow": "visible"}, {"display": "flex"}, {"align-items": "center"}, {"justify-content": "center"}],
                 },
                 "name": [
-                    {"color": "#ffffff"}, {"font-family": self.body_font}, {"font-size": "12px"}, {"font-weight": "500"},
+                    {"color": "#ffffff"}, {"font-family": self.body_font}, {"font-size": "12.5px"}, {"font-weight": "500"},
                     {"white-space": "nowrap"}, {"overflow": "hidden"}, {"text-overflow": "ellipsis"}, {"max-width": "100%"}, {"text-align": "center"},
                 ],
             },
-            "card_mod": {"style": ":host { display: block !important; width: 100% !important; max-width: none !important; height: 102px !important; } ha-card { width: 100% !important; max-width: none !important; height: 102px !important; box-sizing: border-box !important; }"},
+            "card_mod": {"style": ":host { display: block !important; width: 100% !important; max-width: none !important; height: 108px !important; } ha-card { width: 100% !important; max-width: none !important; height: 108px !important; box-sizing: border-box !important; }"},
         }
 
     def _make_light_tile(self, entity_id: str, label: str, icon: str) -> dict[str, Any]:
@@ -836,7 +836,7 @@ class HueDashboardBuilder:
             ]
             cards.append({
                 "type": "grid", "square": False, "columns": 4, "cards": scene_cards,
-                "card_mod": {"style": {".": "#root { display: grid !important; grid-auto-flow: column !important; grid-template-rows: 102px 102px !important; grid-auto-columns: 90px !important; grid-template-columns: none !important; gap: 8px !important; overflow-x: auto !important; overflow-y: hidden !important; scrollbar-width: none !important; padding-bottom: 2px !important; -webkit-overflow-scrolling: touch !important; } #root > * { width: 100% !important; max-width: none !important; min-width: 0 !important; justify-self: stretch !important; align-self: stretch !important; } #root button-card { width: 100% !important; max-width: none !important; display: block !important; } #root::-webkit-scrollbar { display: none !important; }"}},
+                "card_mod": {"style": {".": "#root { display: grid !important; grid-auto-flow: column !important; grid-template-rows: 108px 108px !important; grid-auto-columns: 100px !important; grid-template-columns: none !important; gap: 10px !important; overflow-x: auto !important; overflow-y: hidden !important; scrollbar-width: none !important; padding-bottom: 2px !important; -webkit-overflow-scrolling: touch !important; } #root > * { width: 100% !important; max-width: none !important; min-width: 0 !important; justify-self: stretch !important; align-self: stretch !important; } #root button-card { width: 100% !important; max-width: none !important; display: block !important; } #root::-webkit-scrollbar { display: none !important; }"}},
             })
 
         if room["lights"]:

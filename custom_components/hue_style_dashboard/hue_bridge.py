@@ -67,21 +67,23 @@ def _xy_to_rgb(x: float, y: float) -> tuple[int, int, int]:
 
 
 def _mirek_to_rgb(mirek: float) -> tuple[int, int, int]:
-    """Convert Hue mirek colour temperature to sRGB matching our Kelvin ramp."""
-    kelvin = max(2000.0, min(6500.0, 1_000_000.0 / max(153.0, mirek)))
+    """Convert Hue mirek colour temperature to luminous sRGB matching Hue-style scene discs."""
+    m = max(153.0, min(500.0, float(mirek)))
+    # Key stops ordered by mirek (cool -> neutral -> warm) calibrated for bright swatch discs
     stops = [
-        (2000.0, (255, 152, 56)),
-        (2512.0, (255, 198, 108)),
-        (2890.0, (255, 226, 168)),
-        (4000.0, (248, 244, 232)),
-        (6500.0, (196, 232, 255)),
+        (153.0, (118, 212, 236)),  # Energise (~6500K sky cyan)
+        (224.0, (158, 232, 250)),  # Concentrate (~4460K icy blue)
+        (289.0, (255, 245, 212)),  # High Light / Shower (~3460K soft cream)
+        (346.0, (255, 224, 128)),  # Read (~2890K warm butter yellow)
+        (447.0, (255, 192, 36)),   # Relax (~2240K sunny golden amber)
+        (500.0, (255, 120, 12)),   # Rest / Low Light (~2000K vivid orange)
     ]
     lo, hi = stops[0], stops[-1]
     for i in range(len(stops) - 1):
-        if stops[i][0] <= kelvin <= stops[i + 1][0]:
+        if stops[i][0] <= m <= stops[i + 1][0]:
             lo, hi = stops[i], stops[i + 1]
             break
-    t = 0.0 if hi[0] == lo[0] else (kelvin - lo[0]) / (hi[0] - lo[0])
+    t = 0.0 if hi[0] == lo[0] else (m - lo[0]) / (hi[0] - lo[0])
     return (
         round(lo[1][0] + (hi[1][0] - lo[1][0]) * t),
         round(lo[1][1] + (hi[1][1] - lo[1][1]) * t),
@@ -89,12 +91,15 @@ def _mirek_to_rgb(mirek: float) -> tuple[int, int, int]:
     )
 
 
-def _scene_colors_to_gradient(colors: list[tuple[int, int, int]]) -> str | None:
-    """Turn 1..N extracted Hue scene RGB colours into a CSS swatch gradient."""
+def _scene_colors_to_gradient(
+    colors: list[tuple[int, int, int]],
+    is_ultra_dim_warm: bool = False,
+) -> str | None:
+    """Turn 1..N extracted Hue scene RGB colours into a luminous flat/soft-lit CSS swatch disc."""
     deduped: list[tuple[int, int, int]] = []
     for c in colors:
         if not any(
-            ((c[0] - e[0]) ** 2 + (c[1] - e[1]) ** 2 + (c[2] - e[2]) ** 2) ** 0.5 < 28
+            ((c[0] - e[0]) ** 2 + (c[1] - e[1]) ** 2 + (c[2] - e[2]) ** 2) ** 0.5 < 24
             for e in deduped
         ):
             deduped.append(c)
@@ -104,21 +109,29 @@ def _scene_colors_to_gradient(colors: list[tuple[int, int, int]]) -> str | None:
         return None
     if len(deduped) == 1:
         r, g, b = deduped[0]
+        if is_ultra_dim_warm:
+            # Ultra-dim warm scenes (e.g. Nightlight at ~2% brightness) get a deep red-orange glow
+            return "linear-gradient(135deg, #d83b0a 0%, #8e1c04 100%)"
+        # Clean luminous disc with a subtle natural highlight (no heavy dark 3D sphere shading)
         hi = (
-            min(255, round(r + (255 - r) * 0.28)),
-            min(255, round(g + (255 - g) * 0.28)),
-            min(255, round(b + (255 - b) * 0.28)),
+            min(255, round(r + (255 - r) * 0.14)),
+            min(255, round(g + (255 - g) * 0.14)),
+            min(255, round(b + (255 - b) * 0.14)),
         )
-        lo = (round(r * 0.52), round(g * 0.52), round(b * 0.52))
-        return f"radial-gradient(circle at 30% 30%, rgb({hi[0]},{hi[1]},{hi[2]}), rgb({lo[0]},{lo[1]},{lo[2]}))"
+        lo = (
+            max(0, round(r * 0.90)),
+            max(0, round(g * 0.88)),
+            max(0, round(b * 0.88)),
+        )
+        return f"linear-gradient(145deg, rgb({hi[0]},{hi[1]},{hi[2]}) 0%, rgb({lo[0]},{lo[1]},{lo[2]}) 100%)"
     if len(deduped) == 2:
         c1, c2 = deduped[0], deduped[1]
-        return f"radial-gradient(circle at 30% 30%, rgb({c1[0]},{c1[1]},{c1[2]}), rgb({c2[0]},{c2[1]},{c2[2]}))"
+        return f"linear-gradient(135deg in oklab, rgb({c1[0]},{c1[1]},{c1[2]}) 0%, rgb({c2[0]},{c2[1]},{c2[2]}) 100%)"
     stops = ", ".join(
         f"rgb({c[0]},{c[1]},{c[2]}) {round(i * 100 / (len(deduped) - 1))}%"
         for i, c in enumerate(deduped)
     )
-    return f"linear-gradient(135deg, {stops})"
+    return f"linear-gradient(135deg in oklab, {stops})"
 
 
 def _format_days(days: list[str] | None) -> str:
@@ -418,27 +431,57 @@ async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetad
         for sc in scenes_data:
             sc_id = sc.get("id")
             sc_eid = ent_map.get(("scene", sc_id)) if sc_id else None
+            sc_name = ((sc.get("metadata") or {}).get("name") or "").strip().lower()
             colors: list[tuple[int, int, int]] = []
             pal = sc.get("palette") or {}
+            # Prefer real XY colour palette if present (for colourful Gallery/custom scenes)
+            xy_colors: list[tuple[int, int, int]] = []
             for col in pal.get("color") or []:
                 xy = (col.get("color") or {}).get("xy")
                 if xy and "x" in xy and "y" in xy:
-                    colors.append(_xy_to_rgb(float(xy["x"]), float(xy["y"])))
-            if not colors:
-                for ct in pal.get("color_temperature") or []:
-                    mirek = (ct.get("color_temperature") or {}).get("mirek")
-                    if mirek:
-                        colors.append(_mirek_to_rgb(float(mirek)))
-            if not colors:
-                for act in sc.get("actions") or []:
-                    a = act.get("action") or {}
-                    xy = (a.get("color") or {}).get("xy")
-                    if xy and "x" in xy and "y" in xy:
-                        colors.append(_xy_to_rgb(float(xy["x"]), float(xy["y"])))
-                    else:
-                        mirek = (a.get("color_temperature") or {}).get("mirek")
-                        if mirek:
-                            colors.append(_mirek_to_rgb(float(mirek)))
+                    xy_colors.append(_xy_to_rgb(float(xy["x"]), float(xy["y"])))
+            # Also gather ALL colour temperatures across both palette AND actions (so multi-CT scenes like Ambience keep every stop)
+            action_xys: list[tuple[int, int, int]] = []
+            action_mireks: list[float] = []
+            action_brs: list[float] = []
+            for act in sc.get("actions") or []:
+                a = act.get("action") or {}
+                br = (a.get("dimming") or {}).get("brightness")
+                if isinstance(br, (int, float)):
+                    action_brs.append(float(br))
+                xy = (a.get("color") or {}).get("xy")
+                if xy and "x" in xy and "y" in xy:
+                    action_xys.append(_xy_to_rgb(float(xy["x"]), float(xy["y"])))
+                mirek = (a.get("color_temperature") or {}).get("mirek")
+                if mirek:
+                    action_mireks.append(float(mirek))
+
+            pal_mireks = [
+                float(ct["color_temperature"]["mirek"])
+                for ct in (pal.get("color_temperature") or [])
+                if (ct.get("color_temperature") or {}).get("mirek")
+            ]
+
+            all_mireks = sorted({round(m) for m in [*pal_mireks, *action_mireks]}, reverse=True)
+            is_ct_only = len(action_xys) == 0 and len(all_mireks) > 0
+            if is_ct_only:
+                colors = [_mirek_to_rgb(m) for m in all_mireks]
+            elif xy_colors:
+                colors = xy_colors
+            elif action_xys:
+                colors = action_xys
+            elif all_mireks:
+                colors = [_mirek_to_rgb(m) for m in all_mireks]
+
+            avg_br = (sum(action_brs) / len(action_brs)) if action_brs else None
+            is_ultra_dim_warm = (
+                is_ct_only
+                and all_mireks[0] >= 480
+                and avg_br is not None
+                and avg_br <= 10.0
+                and sc_name != "low light"
+            )
+
             if sc_id and colors:
                 scene_uuid_to_colors[sc_id] = colors
             if not sc_eid:
@@ -447,7 +490,7 @@ async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetad
                 meta.scene_auto_dynamic[sc_eid] = True
             if isinstance(sc.get("speed"), (int, float)):
                 meta.scene_speeds[sc_eid] = float(sc["speed"])
-            grad = _scene_colors_to_gradient(colors)
+            grad = _scene_colors_to_gradient(colors, is_ultra_dim_warm=is_ultra_dim_warm)
             if grad:
                 meta.scene_palettes[sc_eid] = grad
 
