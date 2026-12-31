@@ -148,11 +148,30 @@ def _extract_seconds(val: Any) -> int | None:
     return None
 
 
+def _format_time_point(tp: dict[str, Any] | None) -> str:
+    """Format a CLIP v2 time_point dict into a Hue-app-style string."""
+    if not tp:
+        return ""
+    tp_type = tp.get("type")
+    if tp_type == "time":
+        t = tp.get("time") or {}
+        if "hour" in t and "minute" in t:
+            return f"{int(t['hour']):02d}:{int(t['minute']):02d}"
+    elif tp_type in ("sunset", "sunrise"):
+        offset = (tp.get("offset") or {}).get("minutes")
+        if offset is not None and int(offset) != 0:
+            mins = abs(int(offset))
+            rel = "before" if int(offset) < 0 else "after"
+            return f"{mins} min {rel} {tp_type}"
+        return tp_type.title()
+    return ""
+
+
 def _parse_behavior_automation(
     item: dict[str, Any],
     room_uuid_to_entity: dict[str, str],
 ) -> dict[str, Any]:
-    """Extract display title, subtitle, icon, and room entity from a CLIP v2 behavior_instance."""
+    """Extract display title, 1–2 line subtitle, icon, and room entity from a CLIP v2 behavior_instance."""
     raw_name = (item.get("metadata") or {}).get("name") or "Hue Routine"
     cfg = item.get("configuration") or {}
 
@@ -164,56 +183,112 @@ def _parse_behavior_automation(
             room_eid = room_uuid_to_entity[grp["rid"]]
             break
 
-    # Schedule / timing
-    when = cfg.get("when") or {}
-    time_point = when.get("time_point") or {}
-    tp_type = time_point.get("type")
-    days_str = _format_days(when.get("recurrence_days"))
-
     title = raw_name
-    subtitle = days_str or "Hue Bridge routine"
+    sub_lines: list[str] = []
     icon: str | None = None
 
-    if tp_type == "time":
-        t = time_point.get("time") or {}
-        if "hour" in t and "minute" in t:
-            hhmm = f"{int(t['hour']):02d}:{int(t['minute']):02d}"
-            if hhmm not in title:
-                title = f"{hhmm} • {title}"
-    elif tp_type in ("sunset", "sunrise"):
-        offset = (time_point.get("offset") or {}).get("minutes")
-        if offset is not None and int(offset) != 0:
-            mins = abs(int(offset))
-            rel = "before" if int(offset) < 0 else "after"
-            parts = [f"{mins} min {rel} {tp_type}"]
-        else:
-            parts = [tp_type.title()]
-        if days_str:
-            parts.append(days_str)
-        subtitle = " • ".join(parts)
-        icon = "mdi:weather-sunset" if tp_type == "sunset" else "mdi:weather-sunrise"
-
+    # 1. Go to sleep (fade_out_duration)
     if (fade_out := _extract_seconds(cfg.get("fade_out_duration"))):
         mins = max(1, round(fade_out / 60))
         if f"{mins} min" not in title.lower():
             title = f"{mins} min • {title}"
-        subtitle = "Fade to off"
+        end_state = cfg.get("end_state")
+        if end_state == "nightlight":
+            sub_lines.append("Fade to nightlight")
+        elif end_state == "turn_off":
+            sub_lines.append("Fade to off")
         icon = "mdi:sleep"
+
+    # 2. Wake up (fade_in_duration + when)
     elif _extract_seconds(cfg.get("fade_in_duration")):
-        icon = icon or "mdi:weather-sunset-up"
-    elif (dur := _extract_seconds(cfg.get("duration"))) and not tp_type:
+        when = cfg.get("when") or {}
+        t_str = _format_time_point(when.get("time_point"))
+        if t_str and t_str not in title:
+            title = f"{t_str} • {title}"
+        days_str = _format_days(when.get("recurrence_days"))
+        if days_str:
+            sub_lines.append(days_str)
+        icon = "mdi:weather-sunset-up"
+
+    # 3. Custom time / sunset / sunrise routines (when_extended)
+    elif "when_extended" in cfg:
+        wx = cfg.get("when_extended") or {}
+        start_str = _format_time_point((wx.get("start_at") or {}).get("time_point"))
+        end_str = _format_time_point((wx.get("end_at") or {}).get("time_point"))
+        days_str = _format_days(wx.get("recurrence_days"))
+        if start_str and end_str:
+            sub_lines.append(f"{start_str}–{end_str}")
+        elif start_str:
+            sub_lines.append(start_str)
+        if days_str:
+            sub_lines.append(days_str)
+        start_type = ((wx.get("start_at") or {}).get("time_point") or {}).get("type")
+        if start_type == "sunset":
+            icon = "mdi:weather-sunset"
+        elif start_type == "sunrise":
+            icon = "mdi:weather-sunrise"
+        else:
+            icon = "mdi:clock-outline"
+
+    # 4. Timers (duration)
+    elif (dur := _extract_seconds(cfg.get("duration"))):
         mm, ss = divmod(dur, 60)
         hhmm = f"{mm:02d}:{ss:02d}"
         if hhmm not in title:
             title = f"{hhmm} • {title}"
-        icon = icon or "mdi:bell-ring-outline"
+        sub_lines.append("Timer")
+        icon = "mdi:bell-ring-outline"
 
+    # 5. Mimic presence / Away simulation
+    elif "mode" in cfg:
+        mode = str(cfg.get("mode") or "").replace("_", " ").title()
+        sub_lines.append(mode or "Away simulation")
+        icon = "mdi:home-account"
+
+    # 6. Generic when fallback
+    elif "when" in cfg:
+        when = cfg.get("when") or {}
+        t_str = _format_time_point(when.get("time_point"))
+        if t_str and t_str not in title:
+            title = f"{t_str} • {title}"
+        days_str = _format_days(when.get("recurrence_days"))
+        if days_str:
+            sub_lines.append(days_str)
+        icon = "mdi:clock-outline"
+
+    subtitle = "<br>".join(sub_lines) if sub_lines else "Hue Bridge routine"
     return {
         "title": title,
         "subtitle": subtitle,
         "icon": icon,
         "room": room_eid,
     }
+
+
+def resolve_hue_v2_resource(
+    hass: HomeAssistant,
+    entity_id: str,
+    resource_type: str | None = None,
+) -> tuple[str, str, str, str] | None:
+    """Resolve (host, api_key, resource_type, uuid) for a Hue v2 entity."""
+    ent_reg = er.async_get(hass)
+    ent_entry = ent_reg.async_get(entity_id)
+    if not ent_entry or ent_entry.platform != "hue" or not ent_entry.config_entry_id or not ent_entry.unique_id:
+        return None
+    cfg_entry = hass.config_entries.async_get_entry(ent_entry.config_entry_id)
+    if not cfg_entry:
+        return None
+    host = cfg_entry.data.get(CONF_HOST)
+    api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
+    if not host or not api_key:
+        return None
+    if resource_type is None:
+        if ent_entry.domain == "scene":
+            resource_type = "scene"
+        else:
+            state = hass.states.get(entity_id)
+            resource_type = "grouped_light" if (state and state.attributes.get("is_hue_group")) else "light"
+    return host, api_key, resource_type, ent_entry.unique_id
 
 
 async def _fetch_json(session: Any, url: str, api_key: str) -> list[dict[str, Any]]:
@@ -421,27 +496,24 @@ async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetad
             if sw_eid:
                 meta.automation_meta[sw_eid] = _parse_behavior_automation(bh, room_uuid_to_entity)
 
-            # Switch / dimmer / button -> target room mapping
-            source = cfg.get("source") or {}
-            if source.get("rtype") == "device" and source.get("rid") in hue_dev_uuid_to_name:
-                dev_name = hue_dev_uuid_to_name[source["rid"]]
+            # Switch / dimmer / button -> target room mapping (supports device & source, button1..4 & buttons dict)
+            dev_ref = cfg.get("device") or cfg.get("source") or {}
+            if dev_ref.get("rtype") == "device" and dev_ref.get("rid") in hue_dev_uuid_to_name:
+                dev_name = hue_dev_uuid_to_name[dev_ref["rid"]]
                 if dev_name not in meta.switch_room_map:
-                    for where in cfg.get("where") or []:
+                    candidate_wheres: list[dict[str, Any]] = list(cfg.get("where") or [])
+                    for bkey in ("button1", "button2", "button3", "button4", "rotary"):
+                        bval = cfg.get(bkey)
+                        if isinstance(bval, dict):
+                            candidate_wheres.extend(bval.get("where") or [])
+                    if isinstance(cfg.get("buttons"), dict):
+                        for bval in cfg["buttons"].values():
+                            if isinstance(bval, dict):
+                                candidate_wheres.extend(bval.get("where") or [])
+                    for where in candidate_wheres:
                         grp = where.get("group") or {}
                         if grp.get("rid") in room_uuid_to_entity:
                             meta.switch_room_map[dev_name] = room_uuid_to_entity[grp["rid"]]
-                            break
-                # Tap dial switches store per-button targets under configuration.buttons
-                if dev_name not in meta.switch_room_map and isinstance(cfg.get("buttons"), dict):
-                    for btn_cfg in cfg["buttons"].values():
-                        if not isinstance(btn_cfg, dict):
-                            continue
-                        for where in btn_cfg.get("where") or []:
-                            grp = where.get("group") or {}
-                            if grp.get("rid") in room_uuid_to_entity:
-                                meta.switch_room_map[dev_name] = room_uuid_to_entity[grp["rid"]]
-                                break
-                        if dev_name in meta.switch_room_map:
                             break
 
     return meta

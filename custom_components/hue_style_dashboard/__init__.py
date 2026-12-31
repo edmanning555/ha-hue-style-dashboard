@@ -28,7 +28,7 @@ from homeassistant.components.lovelace.dashboard import (
     LovelaceStorage,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, EVENT_HOMEASSISTANT_STARTED
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import (
     CALLBACK_TYPE,
     CoreState,
@@ -51,11 +51,13 @@ from homeassistant.helpers.event import async_call_later
 
 from .const import (
     CONF_AUTO_SYNC,
+    CONF_HIDE_HEADER,
     CONF_ICON as ENTRY_CONF_ICON,
     CONF_OVERRIDES_PATH,
     CONF_TITLE as ENTRY_CONF_TITLE,
     CONF_URL_PATH as ENTRY_CONF_URL_PATH,
     DEFAULT_AUTO_SYNC,
+    DEFAULT_HIDE_HEADER,
     DEFAULT_ICON,
     DEFAULT_TITLE,
     DEFAULT_URL_PATH,
@@ -71,7 +73,7 @@ from .const import (
     SYNC_DEBOUNCE_SECONDS,
 )
 from .dashboard import HueDashboardBuilder
-from .hue_bridge import async_fetch_hue_bridge_metadata
+from .hue_bridge import async_fetch_hue_bridge_metadata, resolve_hue_v2_resource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -118,7 +120,10 @@ def _load_overrides_file(path_str: str) -> dict[str, Any]:
     return yaml.safe_load(text) or {}
 
 
-async def _async_check_frontend_resources(hass: HomeAssistant) -> tuple[list[str], bool]:
+async def _async_check_frontend_resources(
+    hass: HomeAssistant,
+    require_kiosk_mode: bool = True,
+) -> tuple[list[str], bool]:
     """Verify required external Lovelace cards and detect optional hass-hue-icons."""
     lovelace_data = hass.data.get(LOVELACE_DATA)
     if lovelace_data is None or getattr(lovelace_data, "resources", None) is None:
@@ -131,8 +136,9 @@ async def _async_check_frontend_resources(hass: HomeAssistant) -> tuple[list[str
 
     urls = " ".join(str(item.get("url", "")).lower() for item in items)
     missing = [
-        label for key, label in REQUIRED_RESOURCES.items()
-        if key.lower() not in urls
+        label
+        for key, label in REQUIRED_RESOURCES.items()
+        if (require_kiosk_mode or key != "kiosk-mode") and key.lower() not in urls
     ]
     has_hue_icons = HUE_ICONS_RESOURCE_KEY in urls
     if missing:
@@ -188,7 +194,8 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
     if lovelace_data is None:
         raise RuntimeError("Lovelace integration is not loaded")
 
-    _missing, has_hue_icons = await _async_check_frontend_resources(hass)
+    hide_header: bool = bool(options.get(CONF_HIDE_HEADER, DEFAULT_HIDE_HEADER))
+    _missing, has_hue_icons = await _async_check_frontend_resources(hass, require_kiosk_mode=hide_header)
     bridge_meta = await async_fetch_hue_bridge_metadata(hass)
 
     builder = HueDashboardBuilder(
@@ -207,6 +214,7 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
         "scene_auto_dynamic": len(bridge_meta.scene_auto_dynamic),
         "scene_speeds": len(bridge_meta.scene_speeds),
         "automations": len(bridge_meta.automation_meta),
+        "switch_rooms": len(bridge_meta.switch_room_map),
         "unreachable_lights": len(bridge_meta.unreachable_lights),
         "entertainment_areas": len(bridge_meta.entertainment_areas),
     }
@@ -235,16 +243,17 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
             )
             _LOGGER.info("Created Lovelace dashboard /%s (%s)", url_path, title)
         lovelace_data.dashboards[url_path] = LovelaceStorage(hass, existing_item)
-        frontend.async_register_built_in_panel(
-            hass,
-            "lovelace",
-            frontend_url_path=url_path,
-            require_admin=False,
-            config={"mode": "storage"},
-            sidebar_title=title,
-            sidebar_icon=icon,
-            update=True,
-        )
+
+    frontend.async_register_built_in_panel(
+        hass,
+        "lovelace",
+        frontend_url_path=url_path,
+        require_admin=False,
+        config={"mode": "storage"},
+        sidebar_title=title,
+        sidebar_icon=icon,
+        update=True,
+    )
 
     dashboard = lovelace_data.dashboards.get(url_path)
     if dashboard is None:
@@ -320,28 +329,24 @@ def _register_services(hass: HomeAssistant) -> None:
         async def handle_set_scene_speed(call: ServiceCall) -> None:
             scene_entity: str = call.data["scene_entity"]
             speed: float = float(call.data["speed"])
-            ent_reg = er.async_get(hass)
-            ent_entry = ent_reg.async_get(scene_entity)
-            if not ent_entry or ent_entry.platform != "hue" or not ent_entry.config_entry_id or not ent_entry.unique_id:
+            target = resolve_hue_v2_resource(hass, scene_entity, resource_type="scene")
+            if target is None:
                 _LOGGER.warning("Cannot set scene speed: %s is not a Hue v2 scene", scene_entity)
                 return
-            cfg_entry = hass.config_entries.async_get_entry(ent_entry.config_entry_id)
-            if not cfg_entry:
-                return
-            host = cfg_entry.data.get(CONF_HOST)
-            api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
-            if not host or not api_key:
-                return
+            host, api_key, _rtype, scene_uuid = target
             session = async_get_clientsession(hass, verify_ssl=False)
-            url = f"https://{host}/clip/v2/resource/scene/{ent_entry.unique_id}"
-            async with session.put(
-                url,
-                json={"speed": round(speed, 2)},
-                headers={"hue-application-key": api_key},
-                timeout=5,
-            ) as resp:
-                if resp.status >= 300:
-                    _LOGGER.warning("Hue CLIP v2 set_scene_speed failed (%s) for %s", resp.status, scene_entity)
+            url = f"https://{host}/clip/v2/resource/scene/{scene_uuid}"
+            try:
+                async with session.put(
+                    url,
+                    json={"speed": round(speed, 2)},
+                    headers={"hue-application-key": api_key},
+                    timeout=5,
+                ) as resp:
+                    if resp.status >= 300:
+                        _LOGGER.warning("Hue CLIP v2 set_scene_speed failed (%s) for %s", resp.status, scene_entity)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Hue CLIP v2 set_scene_speed error for %s: %s", scene_entity, err)
 
         hass.services.async_register(
             DOMAIN,
@@ -356,25 +361,6 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-def _resolve_hue_v2_target(hass: HomeAssistant, entity_id: str) -> tuple[str, str, str, str] | None:
-    """Resolve (host, api_key, resource_type, uuid) for a Hue v2 light/group entity."""
-    ent_reg = er.async_get(hass)
-    ent_entry = ent_reg.async_get(entity_id)
-    if not ent_entry or ent_entry.platform != "hue" or not ent_entry.config_entry_id or not ent_entry.unique_id:
-        return None
-    cfg_entry = hass.config_entries.async_get_entry(ent_entry.config_entry_id)
-    if not cfg_entry:
-        return None
-    host = cfg_entry.data.get(CONF_HOST)
-    api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
-    if not host or not api_key:
-        return None
-    state = hass.states.get(entity_id)
-    is_group = bool(state and state.attributes.get("is_hue_group"))
-    resource_type = "grouped_light" if is_group else "light"
-    return host, api_key, resource_type, ent_entry.unique_id
-
-
 async def _async_send_brightness_fast(
     hass: HomeAssistant,
     entity_id: str,
@@ -383,7 +369,7 @@ async def _async_send_brightness_fast(
     is_final: bool,
 ) -> None:
     """Send brightness directly to Hue Bridge CLIP v2, falling back to light.turn_on."""
-    target = _resolve_hue_v2_target(hass, entity_id)
+    target = resolve_hue_v2_resource(hass, entity_id)
     if target is not None:
         host, api_key, resource_type, resource_id = target
         state = hass.states.get(entity_id)
@@ -553,6 +539,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         cleanup()
 
     if not any(not k.startswith("_") for k in entries_data):
+        workers: dict[str, asyncio.Task[None]] = entries_data.pop("_brightness_workers", {})
+        for task in workers.values():
+            task.cancel()
+        entries_data.pop("_brightness_pending", None)
         for service in (
             SERVICE_SYNC_DASHBOARD,
             SERVICE_TOGGLE_ROOM,

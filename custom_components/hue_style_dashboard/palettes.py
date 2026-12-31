@@ -1,0 +1,355 @@
+"""Static icon mappings, scene fallback styles, and button-card JS gradient templates."""
+
+from __future__ import annotations
+
+import json
+import re
+
+ROOM_ARCHETYPE_ICONS: dict[str, tuple[str, str]] = {
+    "living_room": ("hue:room-living", "mdi:sofa"),
+    "lounge": ("hue:room-living", "mdi:sofa"),
+    "kitchen": ("hue:room-kitchen", "mdi:pot-steam"),
+    "dining": ("hue:room-dining", "mdi:silverware-fork-knife"),
+    "bedroom": ("hue:room-bedroom", "mdi:bed"),
+    "guest_room": ("hue:room-bedroom", "mdi:bed"),
+    "kids_bedroom": ("mdi:teddy-bear", "mdi:teddy-bear"),
+    "nursery": ("mdi:teddy-bear", "mdi:teddy-bear"),
+    "bathroom": ("hue:room-bathroom", "mdi:shower"),
+    "toilet": ("hue:room-bathroom", "mdi:toilet"),
+    "office": ("hue:room-office", "mdi:desk"),
+    "computer": ("hue:room-office", "mdi:desk"),
+    "hallway": ("hue:room-hallway", "mdi:door-open"),
+    "staircase": ("hue:room-staircase", "mdi:stairs"),
+    "garage": ("hue:room-garage", "mdi:garage"),
+    "garden": ("mdi:forest", "mdi:forest"),
+    "terrace": ("mdi:forest", "mdi:forest"),
+    "balcony": ("mdi:forest", "mdi:balcony"),
+    "porch": ("hue:room-frontdoor", "mdi:door"),
+    "front_door": ("hue:room-frontdoor", "mdi:door"),
+    "gym": ("hue:room-gym", "mdi:dumbbell"),
+    "recreation": ("hue:room-recreation", "mdi:gamepad-variant"),
+    "tv": ("hue:room-tv", "mdi:television"),
+    "music": ("hue:room-music", "mdi:music"),
+    "laundry_room": ("hue:room-laundry", "mdi:washing-machine"),
+    "storage": ("hue:room-storage", "mdi:archive"),
+    "closet": ("hue:room-closet", "mdi:wardrobe"),
+    "attic": ("hue:room-attic", "mdi:home-roof"),
+}
+
+LIGHT_ARCHETYPE_ICONS: dict[str, tuple[str, str]] = {
+    "hue_iris": ("hue:iris", "mdi:lamp"),
+    "hue_bloom": ("hue:bloom", "mdi:lamp"),
+    "hue_lily": ("hue:lily", "mdi:spotlight-beam"),
+    "hue_play": ("hue:play-bar", "mdi:led-strip"),
+    "hue_go": ("hue:go", "mdi:lamp"),
+    "hue_lightstrip": ("hue:lightstrip", "mdi:led-strip-variant"),
+    "hue_lightstrip_tv": ("hue:lightstrip", "mdi:led-strip-variant"),
+    "hue_lightstrip_pc": ("hue:lightstrip", "mdi:led-strip-variant"),
+    "hue_signe": ("hue:floor-shade", "mdi:floor-lamp"),
+    "hue_tube": ("hue:lightstrip", "mdi:lightbulb-fluorescent-tube"),
+    "ceiling_round": ("hue:ceiling-round", "mdi:ceiling-light"),
+    "ceiling_square": ("hue:ceiling-square", "mdi:ceiling-light"),
+    "ceiling_horizontal": ("hue:ceiling-round", "mdi:ceiling-light"),
+    "ceiling_tube": ("hue:ceiling-round", "mdi:ceiling-light"),
+    "rec_ceiling": ("hue:recessed-ceiling", "mdi:ceiling-light"),
+    "spot_bulb": ("hue:bulb-spot", "mdi:spotlight"),
+    "flood_bulb": ("hue:bulb-flood", "mdi:spotlight-beam"),
+    "pendant_round": ("hue:pendant-round", "mdi:ceiling-light-outline"),
+    "pendant_long": ("hue:pendant-long", "mdi:ceiling-light-outline"),
+    "table_shade": ("hue:desk-lamp", "mdi:lamp"),
+    "table_wash": ("hue:desk-lamp", "mdi:lamp"),
+    "floor_shade": ("hue:floor-shade", "mdi:floor-lamp"),
+    "floor_lantern": ("hue:floor-lantern", "mdi:floor-lamp"),
+    "wall_lantern": ("hue:wall-lantern", "mdi:wall-sconce"),
+    "wall_shade": ("hue:wall-shade", "mdi:wall-sconce"),
+    "candle_bulb": ("hue:bulb-candle", "mdi:candle"),
+    "classic_bulb": ("hue:bulb-classic", "mdi:lightbulb"),
+    "sultan_bulb": ("hue:bulb-classic", "mdi:lightbulb"),
+    "vintage_bulb": ("hue:bulb-filament", "mdi:lightbulb-outline"),
+    "plug": ("hue:plug", "mdi:power-socket-eu"),
+}
+
+
+def icon_for_room_archetype(archetype: str | None, use_hue_icons: bool) -> str | None:
+    """Return icon for a Hue CLIP v2 room/zone archetype."""
+    if not archetype or archetype not in ROOM_ARCHETYPE_ICONS:
+        return None
+    hue_ico, mdi_ico = ROOM_ARCHETYPE_ICONS[archetype]
+    return hue_ico if use_hue_icons else mdi_ico
+
+
+def icon_for_light_archetype(archetype: str | None, use_hue_icons: bool) -> str | None:
+    """Return icon for a Hue CLIP v2 light fixture archetype."""
+    if not archetype or archetype not in LIGHT_ARCHETYPE_ICONS:
+        return None
+    hue_ico, mdi_ico = LIGHT_ARCHETYPE_ICONS[archetype]
+    return hue_ico if use_hue_icons else mdi_ico
+
+
+def slugify(text: str) -> str:
+    """Convert a room name into a URL-safe Lovelace view slug."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "room"
+
+
+def guess_room_icon(name: str, use_hue_icons: bool = True) -> str:
+    """Pick a room icon from a room's display name (falls back to MDI if hass-hue-icons is not installed)."""
+    n = name.lower()
+    if any(k in n for k in ("kid", "nursery", "child")):
+        return "mdi:teddy-bear"
+    if "bed" in n:
+        return "hue:room-bedroom" if use_hue_icons else "mdi:bed"
+    if "bath" in n or "shower" in n or "toilet" in n:
+        return "hue:room-bathroom" if use_hue_icons else "mdi:shower"
+    if "kitchen" in n:
+        return "hue:room-kitchen" if use_hue_icons else "mdi:pot-steam"
+    if any(k in n for k in ("lounge", "living", "sofa")):
+        return "hue:room-living" if use_hue_icons else "mdi:sofa"
+    if "dining" in n:
+        return "hue:room-dining" if use_hue_icons else "mdi:silverware-fork-knife"
+    if any(k in n for k in ("office", "study", "desk")):
+        return "hue:room-office" if use_hue_icons else "mdi:desk"
+    if any(k in n for k in ("conservatory", "garden", "patio", "outdoor")):
+        return "mdi:forest"
+    if "hall" in n:
+        return "hue:room-hallway" if use_hue_icons else "mdi:door-open"
+    if "garage" in n:
+        return "hue:room-garage" if use_hue_icons else "mdi:garage"
+    return "hue:room-other" if use_hue_icons else "mdi:home-lightbulb"
+
+
+def guess_light_icon(name: str, use_hue_icons: bool = True) -> str:
+    """Pick a fixture icon from a light's display name (falls back to MDI if hass-hue-icons is not installed)."""
+    n = name.lower()
+    if "fairy" in n:
+        return "mdi:string-lights"
+    if not use_hue_icons:
+        if "strip" in n:
+            return "mdi:led-strip-variant"
+        if any(k in n for k in ("desk", "bedside", "table")):
+            return "mdi:lamp"
+        if any(k in n for k in ("ceiling", "panel", "tento", "spot")):
+            return "mdi:ceiling-light"
+        return "mdi:lightbulb"
+    if "iris" in n:
+        return "hue:iris"
+    if "bloom" in n:
+        return "hue:bloom"
+    if "lily" in n or "mood" in n:
+        return "hue:lily"
+    if "play" in n:
+        return "hue:play-bar"
+    if "go" in n:
+        return "hue:go"
+    if "strip" in n:
+        return "hue:lightstrip"
+    if any(k in n for k in ("desk", "bedside", "table")):
+        return "hue:desk-lamp"
+    if any(k in n for k in ("ceiling", "panel", "tento", "spot")):
+        return "hue:ceiling-round"
+    return "hue:bulb-classic"
+
+
+def guess_switch_icon(model: str | None, use_hue_icons: bool = True) -> str:
+    """Pick a switch/accessory icon from the device model string."""
+    m = (model or "").lower()
+    if not use_hue_icons:
+        if "dial" in m:
+            return "mdi:dialpad"
+        if "button" in m:
+            return "mdi:gesture-tap-button"
+        return "mdi:remote"
+    if "dial" in m:
+        return "hue:tap-dial"
+    if "button" in m:
+        return "hue:button"
+    return "hue:dimmer-switch"
+
+
+def guess_automation_icon(name: str) -> str:
+    """Pick an icon for a Hue Bridge automation routine."""
+    n = name.lower()
+    if "wake" in n:
+        return "mdi:weather-sunset-up"
+    if "sleep" in n or "bedtime" in n:
+        return "mdi:sleep"
+    if "sunset" in n or "evening" in n:
+        return "mdi:weather-sunset"
+    if "night" in n:
+        return "mdi:weather-night"
+    if "timer" in n:
+        return "mdi:bell-ring-outline"
+    if "mimic" in n or "away" in n:
+        return "mdi:home-account"
+    return "mdi:clock-outline"
+
+
+SCENE_STYLES: dict[str, tuple[str, str, str]] = {
+    "energise": ("radial-gradient(circle at 30% 30%, #d4f4ff, #5cc2ec)", "#1f5a75", "mdi:white-balance-sunny"),
+    "concentrate": ("radial-gradient(circle at 30% 30%, #eef9ff, #9dd4ea)", "#306173", "mdi:target"),
+    "read": ("radial-gradient(circle at 30% 30%, #fff6d6, #f5cd79)", "#7a612c", "mdi:book-open-variant"),
+    "relax": ("radial-gradient(circle at 30% 30%, #ffe08a, #f3a127)", "#7a4d0e", "mdi:yin-yang"),
+    "rest": ("radial-gradient(circle at 30% 30%, #ff9a2e, #c94c02)", "#a14600", "mdi:sleep"),
+    "nightlight": ("radial-gradient(circle at 30% 30%, #ff6a2b, #8b1e0a)", "#661908", "mdi:weather-night"),
+    "super dark": ("radial-gradient(circle at 30% 30%, #ff1e1e, #7a0000)", "#590000", "mdi:moon-waning-crescent"),
+    "bright": ("radial-gradient(circle at 30% 30%, #ffffff, #ffe8a3)", "#7c6b35", "mdi:brightness-7"),
+    "dimmed": ("radial-gradient(circle at 30% 30%, #d9a05b, #7a4b1e)", "#4a2d12", "mdi:brightness-5"),
+    "natural light": ("radial-gradient(circle at 30% 30%, #fff5e0, #ffd485)", "#7d6029", "mdi:sun-clock"),
+    "lily": ("radial-gradient(circle at 30% 30%, #ff9ec4, #f2b45e)", "#7a3b52", "mdi:flower"),
+    "rio": ("radial-gradient(circle at 30% 30%, #ff4f81, #3b1332)", "#6b1b42", "mdi:shimmer"),
+    "savanna sunset": ("radial-gradient(circle at 30% 30%, #ff7e5f, #9a244f)", "#7a253a", "mdi:weather-sunset"),
+    "tropical twilight": ("radial-gradient(circle at 30% 30%, #f093fb, #4b6cb7)", "#48356b", "mdi:weather-sunset-down"),
+    "arctic aurora": ("radial-gradient(circle at 30% 30%, #43e97b, #38b6ff)", "#165947", "mdi:aurora"),
+    "soho": ("linear-gradient(135deg, #43e97b 0%, #38b6ff 28%, #a64dff 62%, #ff2e88 100%)", "linear-gradient(135deg, #3fd0c9 0%, #8f2eff 52%, #e61c72 100%)", "mdi:city-variant"),
+    "amber bloom": ("radial-gradient(circle at 30% 30%, #ffb347, #b84a14)", "linear-gradient(135deg, #ff9933 0%, #b84a14 100%)", "mdi:flower-outline"),
+    "dreamy dusk": ("radial-gradient(circle at 30% 30%, #ff6b8b, #b35a38)", "linear-gradient(180deg, #ff6b7a 0%, #c9684b 52%, #7a4224 100%)", "mdi:star-four-points"),
+    "arise": ("radial-gradient(circle at 30% 30%, #ffd280, #5da9e9)", "#5f4c28", "mdi:weather-sunrise"),
+    "blossom": ("radial-gradient(circle at 30% 30%, #ffb7c5, #d46a8c)", "#6e3448", "mdi:flower-tulip"),
+    "baby's breath": ("radial-gradient(circle at 30% 30%, #f3f7ff, #ffd6e0)", "#5c5966", "mdi:dots-grid"),
+    "blue lagoon": ("radial-gradient(circle at 30% 30%, #00d2ff, #005b96)", "linear-gradient(135deg, #00b4db 0%, #005b96 100%)", "mdi:waves"),
+    "forest adventure": ("radial-gradient(circle at 30% 30%, #6dd47e, #1d5c32)", "#1e4d2d", "mdi:pine-tree"),
+    "glitz and glam": ("radial-gradient(circle at 30% 30%, #ffd700, #9b4dca)", "#693770", "mdi:diamond-stone"),
+    "glowing grins": ("radial-gradient(circle at 30% 30%, #ff9933, #660066)", "#663311", "mdi:emoticon-happy-outline"),
+    "golden hours": ("radial-gradient(circle at 30% 30%, #ffe066, #cc6600)", "#784208", "mdi:weather-sunny-alert"),
+    "nature's colours": ("radial-gradient(circle at 30% 30%, #a8e063, #56ab2f)", "#355c22", "mdi:leaf"),
+    "night-time": ("radial-gradient(circle at 30% 30%, #4b6cb7, #182848)", "#1f3052", "mdi:weather-night"),
+    "pensive": ("radial-gradient(circle at 30% 30%, #89f7fe, #66a6ff)", "#2c4c70", "mdi:cloud-outline"),
+    "precious": ("radial-gradient(circle at 30% 30%, #e0c3fc, #8ec5fc)", "#4b4a70", "mdi:star-four-points"),
+    "promise": ("radial-gradient(circle at 30% 30%, #fbc2eb, #a6c1ee)", "#5a4d70", "mdi:heart-outline"),
+    "sunflare": ("radial-gradient(circle at 30% 30%, #fceabb, #f8b500)", "#785708", "mdi:white-balance-sunny"),
+    "suzuka": ("radial-gradient(circle at 30% 30%, #ff512f, #dd2476)", "#701d3b", "mdi:flag-checkered"),
+    "lake mist": ("radial-gradient(circle at 30% 30%, #cfd9df, #77a1d3)", "#3f586e", "mdi:waves"),
+    "painted sky": ("radial-gradient(circle at 30% 30%, #fad0c4, #84fab0)", "#48615c", "mdi:palette"),
+    "sunset": ("radial-gradient(circle at 30% 30%, #ff9966, #ff5e62)", "#7a2c24", "mdi:weather-sunset"),
+    "bedtime": ("radial-gradient(circle at 30% 30%, #ff6a1a, #ff6a1a)", "#6e320c", "mdi:circle"),
+    "settle": ("radial-gradient(circle at 30% 30%, #ff5a00, #ff5a00)", "#7a2e00", "mdi:circle"),
+    "singapore": ("radial-gradient(circle at 30% 30%, #ff6b6b, #2e8b57)", "linear-gradient(135deg, #2e8b57 0%, #5f27cd 100%)", "mdi:city"),
+    "tyrell": ("radial-gradient(circle at 30% 30%, #ffa94d, #2b5876)", "linear-gradient(135deg, #2b5876 0%, #c86428 100%)", "mdi:lightbulb-on-outline"),
+    "high light": ("radial-gradient(circle at 30% 30%, #fffbe6, #f5ecd0)", "#786e52", "mdi:circle"),
+    "low light": ("radial-gradient(circle at 30% 30%, #ffaa66, #663311)", "#4a2710", "mdi:brightness-4"),
+    "ambience": ("radial-gradient(circle at 30% 30%, #ffe6aa, #c9883a)", "#664821", "mdi:candle"),
+    "shower": ("radial-gradient(circle at 30% 30%, #a8edea, #5c9ce6)", "#2c5a70", "mdi:shower"),
+    "shine": ("radial-gradient(circle at 30% 30%, #fff0a5, #f5b942)", "#70531c", "mdi:star"),
+    "sleepy": ("radial-gradient(circle at 30% 30%, #c79081, #5e3b30)", "#4a2d24", "mdi:sleep"),
+    "storybook": ("radial-gradient(circle at 30% 30%, #fbc8d4, #9795f0)", "#514a70", "mdi:book-open-page-variant"),
+    "unwind": ("radial-gradient(circle at 30% 30%, #e6b980, #6f4c3e)", "#4a3328", "mdi:tea"),
+}
+
+DEFAULT_SCENE_STYLE = ("radial-gradient(circle at 30% 30%, #ffe29f, #d97706)", "#6e430c", "mdi:palette-outline")
+
+HUE_COLOR_HELPERS_JS = """
+  const kelvinStops = [
+    [2000, [212, 160, 74],  [118, 86, 40],  [62, 46, 22]],
+    [2512, [232, 199, 118], [146, 126, 72], [84, 72, 42]],
+    [2890, [236, 223, 178], [156, 146, 112], [94, 88, 68]],
+    [4000, [242, 238, 226], [164, 160, 150], [94, 92, 86]],
+    [6500, [212, 238, 255], [124, 158, 182], [64, 84, 98]],
+  ];
+  const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+  const kelvinTriple = (k) => {
+    const c = Math.max(2000, Math.min(6500, k || 2700));
+    let lo = kelvinStops[0], hi = kelvinStops[kelvinStops.length - 1];
+    for (let i = 0; i < kelvinStops.length - 1; i++) {
+      if (c >= kelvinStops[i][0] && c <= kelvinStops[i + 1][0]) {
+        lo = kelvinStops[i]; hi = kelvinStops[i + 1]; break;
+      }
+    }
+    const t = hi[0] === lo[0] ? 0 : (c - lo[0]) / (hi[0] - lo[0]);
+    const mix = (a, b) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+    return [mix(lo[1], hi[1]), mix(lo[2], hi[2]), mix(lo[3], hi[3])];
+  };
+  const isCTEntity = (ent) => {
+    const m = ent.attributes.color_mode;
+    const ct = ent.attributes.color_temp_kelvin;
+    return m === 'color_temp' || (ct != null && m !== 'xy' && m !== 'rgb' && m !== 'hs');
+  };
+  const rawRGB = (ent) => {
+    if (isCTEntity(ent)) return kelvinTriple(ent.attributes.color_temp_kelvin)[0];
+    return ent.attributes.rgb_color || [255, 161, 40];
+  };
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const rgbCss = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
+"""
+
+
+def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
+    """Return button-card JS template for dynamic room/light gradients."""
+    members_json = json.dumps(member_entities or [])
+    return f"""[[[
+  if (!entity || entity.state !== 'on') {{
+    return 'linear-gradient(180deg, #3c3a37 0%, #343230 100%)';
+  }}
+  {HUE_COLOR_HELPERS_JS}
+  const memberIds = {members_json};
+  const onMembers = memberIds
+    .map((id) => states[id])
+    .filter((s) => s && s.state === 'on' && (s.attributes.rgb_color || s.attributes.color_temp_kelvin != null));
+
+  let avgBr = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
+  if (onMembers.length > 0) {{
+    const sumBr = onMembers.reduce((acc, s) => acc + (s.attributes.brightness != null ? s.attributes.brightness / 255 : 0.85), 0);
+    avgBr = sumBr / onMembers.length;
+  }}
+  const brCurve = Math.pow(Math.max(0, Math.min(1, avgBr)), 0.65);
+  const scale = 0.86 + 0.14 * brCurve;
+  const sc = (c, mult = 1) => [
+    Math.min(255, Math.round(c[0] * scale * mult)),
+    Math.min(255, Math.round(c[1] * scale * mult)),
+    Math.min(255, Math.round(c[2] * scale * mult)),
+  ];
+
+  if (onMembers.length >= 2) {{
+    const cols = onMembers.map(rawRGB).reverse();
+    let maxD = 0;
+    for (let i = 0; i < cols.length; i++) {{
+      for (let j = i + 1; j < cols.length; j++) {{
+        maxD = Math.max(maxD, dist(cols[i], cols[j]));
+      }}
+    }}
+    if (maxD > 35) {{
+      const stops = cols.map((c, idx) => {{
+        const pct = Math.round((idx / (cols.length - 1)) * 100);
+        return `${{rgbCss(c)}} ${{pct}}%`;
+      }}).join(', ');
+      const topDark = (0.10 * (1 - brCurve)).toFixed(2);
+      const midDark = (0.08 + 0.14 * (1 - brCurve)).toFixed(2);
+      const botDark = (0.34 + 0.16 * (1 - brCurve)).toFixed(2);
+      return `linear-gradient(180deg, rgba(0,0,0,${{topDark}}) 0%, rgba(0,0,0,${{midDark}}) 52%, rgba(0,0,0,${{botDark}}) 100%), linear-gradient(90deg, ${{stops}})`;
+    }}
+  }}
+
+  if (isCTEntity(entity)) {{
+    const [top, mid, bot] = kelvinTriple(entity.attributes.color_temp_kelvin);
+    return `linear-gradient(180deg, ${{rgbCss(sc(top))}} 0%, ${{rgbCss(sc(mid))}} 52%, ${{rgbCss(sc(bot))}} 100%)`;
+  }}
+
+  const rgb = entity.attributes.rgb_color || (entity.entity_id.startsWith('switch.') ? [216, 213, 206] : [255, 161, 40]);
+  const top = sc([Math.min(255, Math.round(rgb[0] + (255 - rgb[0]) * 0.08)), Math.min(255, Math.round(rgb[1] + (255 - rgb[1]) * 0.08)), Math.min(255, Math.round(rgb[2] + (255 - rgb[2]) * 0.08))]);
+  const mid = sc([Math.round(rgb[0] * 0.62), Math.round(rgb[1] * 0.62), Math.round(rgb[2] * 0.62)]);
+  const bot = sc([Math.round(rgb[0] * 0.30), Math.round(rgb[1] * 0.30), Math.round(rgb[2] * 0.30)]);
+  return `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+]]]"""
+
+
+LIGHT_FG_JS = """[[[
+  if (!entity || entity.state !== 'on') return '#ffffff';
+  const rgb = entity.attributes.rgb_color;
+  if (!rgb) return '#ffffff';
+  const br = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
+  const scale = 0.86 + 0.14 * Math.pow(Math.max(0, Math.min(1, br)), 0.65);
+  const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * scale;
+  return lum > 205 ? '#1b1b1d' : '#ffffff';
+]]]"""
+
+LIGHT_SUB_FG_JS = """[[[
+  if (!entity || entity.state !== 'on') return 'rgba(255,255,255,0.62)';
+  const rgb = entity.attributes.rgb_color;
+  if (!rgb) return 'rgba(255,255,255,0.78)';
+  const br = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
+  const scale = 0.86 + 0.14 * Math.pow(Math.max(0, Math.min(1, br)), 0.65);
+  const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * scale;
+  return lum > 205 ? 'rgba(27,27,29,0.72)' : 'rgba(255,255,255,0.78)';
+]]]"""
+
+HUE_GRADIENT_JS = make_hue_gradient_js([])
+HUE_BORDER_JS = "[[[ return 'none'; ]]]"
+HUE_SHADOW_JS = "[[[ return 'inset 0 1px 0 rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.34)'; ]]]"
