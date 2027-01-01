@@ -187,17 +187,31 @@ def guess_automation_icon(name: str) -> str:
     return "mdi:clock-outline"
 
 
+HUE_SCENE_ICONS: dict[str, str] = {
+    "rest": "hue:scene-rest",
+    "read": "hue:scene-read",
+    "relax": "hue:scene-relax",
+    "concentrate": "hue:scene-concentrate",
+    "energise": "hue:scene-energize",
+    "energize": "hue:scene-energize",
+    "nightlight": "hue:scene-nightlight",
+    "bright": "hue:scene-bright",
+    "dimmed": "hue:scene-dimmed",
+    "natural light": "hue:scene-natural-light",
+}
+
 SCENE_STYLES: dict[str, tuple[str, str, str]] = {
-    "energise": ("linear-gradient(145deg, #86def4 0%, #62c5e0 100%)", "#1f5a75", "mdi:white-balance-sunny"),
-    "concentrate": ("linear-gradient(145deg, #b5f0ff 0%, #86e0f5 100%)", "#306173", "mdi:target"),
-    "read": ("linear-gradient(145deg, #ffeb99 0%, #ffcf56 100%)", "#7a612c", "mdi:book-open-variant"),
-    "relax": ("linear-gradient(145deg, #ffd140 0%, #f59c00 100%)", "#7a4d0e", "mdi:yin-yang"),
-    "rest": ("linear-gradient(145deg, #ff760d 0%, #ea5800 100%)", "#a14600", "mdi:sleep"),
-    "nightlight": ("linear-gradient(135deg, #d83b0a 0%, #8e1c04 100%)", "#661908", "mdi:weather-night"),
+    "energise": ("linear-gradient(135deg, #9ce0ec 0%, #6bbdd2 52%, #509fb9 100%)", "#1f5a75", "mdi:white-balance-sunny"),
+    "energize": ("linear-gradient(135deg, #9ce0ec 0%, #6bbdd2 52%, #509fb9 100%)", "#1f5a75", "mdi:white-balance-sunny"),
+    "concentrate": ("linear-gradient(135deg, #cff3f8 0%, #a2e2ec 52%, #7ccad8 100%)", "#306173", "mdi:target"),
+    "read": ("linear-gradient(135deg, #fff8c0 0%, #f7e19c 55%, #e5c674 100%)", "#7a612c", "mdi:book-open-variant"),
+    "relax": ("linear-gradient(135deg, #ffd866 0%, #f6ba36 52%, #e09614 100%)", "#7a4d0e", "mdi:yin-yang"),
+    "rest": ("linear-gradient(135deg, #f8851a 0%, #de6400 52%, #b54800 100%)", "#a14600", "mdi:sleep"),
+    "nightlight": ("linear-gradient(135deg, #d84b10 0%, #a9320a 52%, #751f0c 100%)", "#661908", "mdi:weather-night"),
     "super dark": ("radial-gradient(circle at 30% 30%, #ff1e1e, #7a0000)", "#590000", "mdi:moon-waning-crescent"),
-    "bright": ("radial-gradient(circle at 30% 30%, #ffffff, #ffe8a3)", "#7c6b35", "mdi:brightness-7"),
-    "dimmed": ("radial-gradient(circle at 30% 30%, #d9a05b, #7a4b1e)", "#4a2d12", "mdi:brightness-5"),
-    "natural light": ("radial-gradient(circle at 30% 30%, #fff5e0, #ffd485)", "#7d6029", "mdi:sun-clock"),
+    "bright": ("linear-gradient(135deg, #ffffff 0%, #fbf0c2 55%, #e8d38d 100%)", "#7c6b35", "mdi:brightness-7"),
+    "dimmed": ("linear-gradient(135deg, #e8aa54 0%, #c98532 52%, #9a5d1c 100%)", "#4a2d12", "mdi:brightness-5"),
+    "natural light": ("linear-gradient(135deg, #fff5d1 0%, #f6d57d 55%, #dfa94a 100%)", "#7d6029", "mdi:sun-clock"),
     "lily": ("radial-gradient(circle at 30% 30%, #ff9ec4, #f2b45e)", "#7a3b52", "mdi:flower"),
     "rio": ("radial-gradient(circle at 30% 30%, #ff4f81, #3b1332)", "#6b1b42", "mdi:shimmer"),
     "savanna sunset": ("radial-gradient(circle at 30% 30%, #ff7e5f, #9a244f)", "#7a253a", "mdi:weather-sunset"),
@@ -297,14 +311,15 @@ DEFAULT_SCENE_STYLE = ("radial-gradient(circle at 30% 30%, #ffe29f, #d97706)", "
 
 HUE_COLOR_HELPERS_JS = """
   const kelvinStops = [
-    [2000, [212, 160, 74],  [118, 86, 40],  [62, 46, 22]],
-    [2512, [232, 199, 118], [146, 126, 72], [84, 72, 42]],
-    [2890, [236, 223, 178], [156, 146, 112], [94, 88, 68]],
-    [4000, [242, 238, 226], [164, 160, 150], [94, 92, 86]],
-    [6500, [212, 238, 255], [124, 158, 182], [64, 84, 98]],
+    [2000, [247, 173, 68]],
+    [2188, [240, 183, 93]],
+    [2512, [246, 208, 128]],
+    [2890, [248, 228, 182]],
+    [4000, [248, 244, 232]],
+    [6500, [218, 240, 255]],
   ];
   const lerp = (a, b, t) => Math.round(a + (b - a) * t);
-  const kelvinTriple = (k) => {
+  const kelvinRGB = (k) => {
     const c = Math.max(2000, Math.min(6500, k || 2700));
     let lo = kelvinStops[0], hi = kelvinStops[kelvinStops.length - 1];
     for (let i = 0; i < kelvinStops.length - 1; i++) {
@@ -313,8 +328,30 @@ HUE_COLOR_HELPERS_JS = """
       }
     }
     const t = hi[0] === lo[0] ? 0 : (c - lo[0]) / (hi[0] - lo[0]);
-    const mix = (a, b) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
-    return [mix(lo[1], hi[1]), mix(lo[2], hi[2]), mix(lo[3], hi[3])];
+    return [lerp(lo[1][0], hi[1][0], t), lerp(lo[1][1], hi[1][1], t), lerp(lo[1][2], hi[1][2], t)];
+  };
+  const hueCurve = (br) => {
+    const brc = Math.pow(Math.max(0, Math.min(1, br)), 0.72);
+    return [
+      [0,   1.00],
+      [15,  0.76 + 0.12 * brc],
+      [30,  0.56 + 0.24 * brc],
+      [50,  0.44 + 0.28 * brc],
+      [70,  0.36 + 0.28 * brc],
+      [100, 0.32 + 0.24 * brc],
+    ];
+  };
+  const satRich = (rgb, br) => {
+    const brc = Math.pow(Math.max(0, Math.min(1, br)), 0.72);
+    const mx = Math.max(rgb[0], rgb[1], rgb[2]);
+    const mn = Math.min(rgb[0], rgb[1], rgb[2]);
+    if (mx - mn > 60 && br < 0.5) {
+      const floor = mn * 0.92 * Math.max(0, 1 - brc * 1.5);
+      const span = Math.max(1, mx - floor);
+      const scale = 0.91 + 0.09 * brc;
+      return rgb.map((c) => Math.min(255, Math.max(0, Math.round(255 * scale * Math.max(0, (c - floor) / span)))));
+    }
+    return rgb;
   };
   const isCTEntity = (ent) => {
     const m = ent.attributes.color_mode;
@@ -322,11 +359,28 @@ HUE_COLOR_HELPERS_JS = """
     return m === 'color_temp' || (ct != null && m !== 'xy' && m !== 'rgb' && m !== 'hs');
   };
   const rawRGB = (ent) => {
-    if (isCTEntity(ent)) return kelvinTriple(ent.attributes.color_temp_kelvin)[0];
+    if (isCTEntity(ent)) return kelvinRGB(ent.attributes.color_temp_kelvin);
     return ent.attributes.rgb_color || [255, 161, 40];
   };
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   const rgbCss = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const scaleRgb = (c, m) => [
+    Math.min(255, Math.max(0, Math.round(c[0] * m))),
+    Math.min(255, Math.max(0, Math.round(c[1] * m))),
+    Math.min(255, Math.max(0, Math.round(c[2] * m))),
+  ];
+  const hueVerticalGradient = (baseRgb, br) => {
+    const stops = hueCurve(br)
+      .map(([pct, m]) => `${rgbCss(scaleRgb(baseRgb, m))} ${pct}%`)
+      .join(', ');
+    return `linear-gradient(180deg, ${stops})`;
+  };
+  const hueShadeOverlay = (br) => {
+    const stops = hueCurve(br)
+      .map(([pct, m]) => `rgba(0,0,0,${(1 - m).toFixed(2)}) ${pct}%`)
+      .join(', ');
+    return `linear-gradient(180deg, ${stops})`;
+  };
   const rgbToHsl = (c) => {
     const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255;
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
@@ -396,25 +450,14 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
     const sumBr = onMembers.reduce((acc, s) => acc + (s.attributes.brightness != null ? s.attributes.brightness / 255 : 0.85), 0);
     avgBr = sumBr / onMembers.length;
   }}
-  const brCurve = Math.pow(Math.max(0, Math.min(1, avgBr)), 0.65);
-  const scale = 0.86 + 0.14 * brCurve;
-  const sc = (c, mult = 1) => [
-    Math.min(255, Math.round(c[0] * scale * mult)),
-    Math.min(255, Math.round(c[1] * scale * mult)),
-    Math.min(255, Math.round(c[2] * scale * mult)),
-  ];
 
   let grad = null;
   let fgSample = null;
   if (switchOnlyOn) {{
     // Non-Hue smart plug/switch (e.g. Fairy Lights) is the only thing on in the room -> neutral white glow.
-    const rgb = [216, 213, 206];
-    const top = sc([Math.min(255, Math.round(rgb[0] + (255 - rgb[0]) * 0.08)), Math.min(255, Math.round(rgb[1] + (255 - rgb[1]) * 0.08)), Math.min(255, Math.round(rgb[2] + (255 - rgb[2]) * 0.08))]);
-    const mid = sc([Math.round(rgb[0] * 0.74), Math.round(rgb[1] * 0.74), Math.round(rgb[2] * 0.74)]);
-    const bot = sc([Math.round(rgb[0] * 0.48), Math.round(rgb[1] * 0.48), Math.round(rgb[2] * 0.48)]);
-    grad = `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+    grad = hueVerticalGradient([216, 213, 206], 0.85);
   }} else if (onMembers.length >= 2) {{
-    const cols = onMembers.map(rawRGB);
+    const cols = onMembers.map((s) => isCTEntity(s) ? kelvinRGB(s.attributes.color_temp_kelvin) : satRich(s.attributes.rgb_color || [255, 161, 40], avgBr));
     let maxD = 0;
     for (let i = 0; i < cols.length; i++) {{
       for (let j = i + 1; j < cols.length; j++) {{
@@ -423,10 +466,7 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
     }}
     if (maxD > 35) {{
       const stops = buildVividStops(cols);
-      const topDark = (0.04 * (1 - brCurve)).toFixed(2);
-      const midDark = (0.12 + 0.16 * (1 - brCurve)).toFixed(2);
-      const botDark = (0.44 + 0.16 * (1 - brCurve)).toFixed(2);
-      grad = `linear-gradient(180deg, rgba(0,0,0,${{topDark}}) 0%, rgba(0,0,0,${{midDark}}) 52%, rgba(0,0,0,${{botDark}}) 100%), linear-gradient(90deg in oklab, ${{stops}})`;
+      grad = `${{hueShadeOverlay(avgBr)}}, linear-gradient(90deg in oklab, ${{stops}})`;
       fgSample = sortVividCols(cols)[0];
       if (entity) {{
         window._hueMultiHold[entity.entity_id] = {{ grad, fgSample, ts: Date.now() }};
@@ -441,17 +481,18 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
   }}
 
   if (!grad && !switchOnlyOn && entity && isCTEntity(entity)) {{
-    const [top, mid, bot] = kelvinTriple(entity.attributes.color_temp_kelvin);
-    grad = `linear-gradient(180deg, ${{rgbCss(sc(top))}} 0%, ${{rgbCss(sc(mid))}} 52%, ${{rgbCss(sc(bot))}} 100%)`;
+    grad = hueVerticalGradient(kelvinRGB(entity.attributes.color_temp_kelvin), avgBr);
   }}
 
   if (!grad) {{
     const src = onMembers[0] || entity;
-    const rgb = (src && src.attributes.rgb_color) || (entity && entity.entity_id.startsWith('switch.') ? [216, 213, 206] : [255, 161, 40]);
-    const top = sc([Math.min(255, Math.round(rgb[0] + (255 - rgb[0]) * 0.08)), Math.min(255, Math.round(rgb[1] + (255 - rgb[1]) * 0.08)), Math.min(255, Math.round(rgb[2] + (255 - rgb[2]) * 0.08))]);
-    const mid = sc([Math.round(rgb[0] * 0.74), Math.round(rgb[1] * 0.74), Math.round(rgb[2] * 0.74)]);
-    const bot = sc([Math.round(rgb[0] * 0.48), Math.round(rgb[1] * 0.48), Math.round(rgb[2] * 0.48)]);
-    grad = `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+    const isSwitch = entity && entity.entity_id.startsWith('switch.');
+    const baseRgb = isSwitch
+      ? [216, 213, 206]
+      : (src && isCTEntity(src)
+        ? kelvinRGB(src.attributes.color_temp_kelvin)
+        : satRich((src && src.attributes.rgb_color) || [255, 161, 40], avgBr));
+    grad = hueVerticalGradient(baseRgb, isSwitch ? 0.85 : avgBr);
   }}
 
   if (entity) window._hueLastBg[entity.entity_id] = grad;
@@ -485,15 +526,20 @@ ha-card::before {
 """
 
 
-def make_room_fg_js(member_entities: list[str] | None = None) -> str:
-    """Return adaptive foreground colour (#1b1b1d on bright left-side room gradients, #ffffff otherwise)."""
+def make_room_fg_js(
+    member_entities: list[str] | None = None,
+    dark: str = "#1b1b1d",
+    light: str = "#ffffff",
+    off: str = "#ffffff",
+) -> str:
+    """Return adaptive foreground/surface JS template for room headers and cards."""
     members_json = json.dumps(member_entities or [])
     return f"""[[[
   const memberIds = {members_json};
   const isOn = memberIds.length > 0
     ? memberIds.some((id) => states[id] && states[id].state === 'on')
     : Boolean(entity && entity.state === 'on');
-  if (!isOn) return '#ffffff';
+  if (!isOn) return '{off}';
   {HUE_COLOR_HELPERS_JS}
   const anyLightOn = memberIds.some((id) => id.startsWith('light.') && states[id] && states[id].state === 'on');
   const switchOnlyOn = memberIds.length > 0 && !anyLightOn;
@@ -506,14 +552,13 @@ def make_room_fg_js(member_entities: list[str] | None = None) -> str:
     const sumBr = onMembers.reduce((acc, s) => acc + (s.attributes.brightness != null ? s.attributes.brightness / 255 : 0.85), 0);
     avgBr = sumBr / onMembers.length;
   }}
-  const brCurve = Math.pow(Math.max(0, Math.min(1, avgBr)), 0.65);
-  const scale = 0.86 + 0.14 * brCurve;
+  const textScale = hueCurve(switchOnlyOn ? 0.85 : avgBr)[1][1];
 
   let sampleRgb = null;
   if (switchOnlyOn) {{
     sampleRgb = [216, 213, 206];
   }} else if (onMembers.length >= 2) {{
-    const cols = onMembers.map(rawRGB);
+    const cols = onMembers.map((s) => isCTEntity(s) ? kelvinRGB(s.attributes.color_temp_kelvin) : satRich(s.attributes.rgb_color || [255, 161, 40], avgBr));
     let maxD = 0;
     for (let i = 0; i < cols.length; i++) {{
       for (let j = i + 1; j < cols.length; j++) {{
@@ -532,34 +577,38 @@ def make_room_fg_js(member_entities: list[str] | None = None) -> str:
   if (!sampleRgb) {{
     const src = onMembers[0] || entity;
     sampleRgb = src && isCTEntity(src)
-      ? kelvinTriple(src.attributes.color_temp_kelvin)[0]
-      : ((src && src.attributes.rgb_color) || [255, 161, 40]);
+      ? kelvinRGB(src.attributes.color_temp_kelvin)
+      : satRich((src && src.attributes.rgb_color) || [255, 161, 40], avgBr);
   }}
-  const lum = (0.299 * sampleRgb[0] + 0.587 * sampleRgb[1] + 0.114 * sampleRgb[2]) * scale;
-  return lum > 185 ? '#1b1b1d' : '#ffffff';
+  const lum = (0.299 * sampleRgb[0] + 0.587 * sampleRgb[1] + 0.114 * sampleRgb[2]) * textScale;
+  return lum > 172 ? '{dark}' : '{light}';
 ]]]"""
 
 
 LIGHT_FG_JS = """[[[
   if (!entity || entity.state !== 'on') return '#ffffff';
-  const rgb = entity.attributes.rgb_color || (entity.entity_id.startsWith('switch.') ? [216, 213, 206] : null);
+  const isSwitch = entity.entity_id.startsWith('switch.');
+  const rgb = entity.attributes.rgb_color || (isSwitch ? [216, 213, 206] : null);
   if (!rgb) return '#ffffff';
-  const br = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
-  const scale = 0.86 + 0.14 * Math.pow(Math.max(0, Math.min(1, br)), 0.65);
-  const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * scale;
-  return lum > 185 ? '#1b1b1d' : '#ffffff';
+  const br = isSwitch ? 0.85 : (entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85);
+  const brc = Math.pow(Math.max(0, Math.min(1, br)), 0.72);
+  const textScale = 0.76 + 0.12 * brc;
+  const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * textScale;
+  return lum > 172 ? '#1b1b1d' : '#ffffff';
 ]]]"""
 
 LIGHT_SUB_FG_JS = """[[[
   if (!entity || entity.state !== 'on') return 'rgba(255,255,255,0.62)';
-  const rgb = entity.attributes.rgb_color || (entity.entity_id.startsWith('switch.') ? [216, 213, 206] : null);
+  const isSwitch = entity.entity_id.startsWith('switch.');
+  const rgb = entity.attributes.rgb_color || (isSwitch ? [216, 213, 206] : null);
   if (!rgb) return 'rgba(255,255,255,0.78)';
-  const br = entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85;
-  const scale = 0.86 + 0.14 * Math.pow(Math.max(0, Math.min(1, br)), 0.65);
-  const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * scale;
-  return lum > 185 ? 'rgba(27,27,29,0.78)' : 'rgba(255,255,255,0.80)';
+  const br = isSwitch ? 0.85 : (entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85);
+  const brc = Math.pow(Math.max(0, Math.min(1, br)), 0.72);
+  const textScale = 0.76 + 0.12 * brc;
+  const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * textScale;
+  return lum > 172 ? 'rgba(27,27,29,0.78)' : 'rgba(255,255,255,0.80)';
 ]]]"""
 
 HUE_GRADIENT_JS = make_hue_gradient_js([])
 HUE_BORDER_JS = "[[[ return 'none'; ]]]"
-HUE_SHADOW_JS = "[[[ return 'inset 0 1px 0 rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.34)'; ]]]"
+HUE_SHADOW_JS = "[[[ return entity && entity.state === 'on' ? 'inset 0 1px 0 rgba(255,255,255,0.22), 0 2px 6px rgba(0,0,0,0.34)' : 'inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 6px rgba(0,0,0,0.34)'; ]]]"

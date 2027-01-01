@@ -43,6 +43,7 @@ from .palettes import (
     HUE_GRADIENT_JS,
     HUE_ON_OPACITY_JS,
     HUE_SHADOW_JS,
+    HUE_SCENE_ICONS,
     LIGHT_FG_JS,
     LIGHT_SUB_FG_JS,
     SCENE_STYLES,
@@ -286,8 +287,12 @@ class HueDashboardBuilder:
         member_entities: list[str] | None = None,
     ) -> dict[str, Any]:
         key = scene_label.strip().lower()
-        fallback_circle_bg, active_bg, icon = SCENE_STYLES.get(key, DEFAULT_SCENE_STYLE)
-        circle_bg = self.scene_palettes.get(scene_entity, fallback_circle_bg)
+        fallback_circle_bg, active_bg, fallback_icon = SCENE_STYLES.get(key, DEFAULT_SCENE_STYLE)
+        is_core_hue_scene = key in HUE_SCENE_ICONS
+        icon = HUE_SCENE_ICONS[key] if (self.use_hue_icons and is_core_hue_scene) else fallback_icon
+        # Prefer calibrated official-style swatch colours for the 9 core functional scenes;
+        # keep live Hue Bridge CLIP v2 palettes for all gallery/custom scenes.
+        circle_bg = fallback_circle_bg if is_core_hue_scene else self.scene_palettes.get(scene_entity, fallback_circle_bg)
         safe_label = scene_label.replace("'", "\\'")
         is_solid_dot = icon == "mdi:circle"
         member_ids = member_entities or []
@@ -309,8 +314,9 @@ class HueDashboardBuilder:
           const onMembers = memberIds
             .map((id) => states[id])
             .filter((s) => s && s.state === 'on' && (s.attributes.rgb_color || s.attributes.color_temp_kelvin != null));
+          const avgBr = roomEnt.attributes.brightness != null ? roomEnt.attributes.brightness / 255 : 0.85;
           if (onMembers.length >= 2) {{
-            const cols = onMembers.map(rawRGB).reverse();
+            const cols = onMembers.map((s) => isCTEntity(s) ? kelvinRGB(s.attributes.color_temp_kelvin) : satRich(s.attributes.rgb_color || [255, 161, 40], avgBr)).reverse();
             let maxD = 0;
             for (let i = 0; i < cols.length; i++) {{
               for (let j = i + 1; j < cols.length; j++) {{
@@ -319,19 +325,15 @@ class HueDashboardBuilder:
             }}
             if (maxD > 35) {{
               const stops = buildVividStops(cols);
-              return `linear-gradient(180deg, rgba(0,0,0,0.02) 0%, rgba(0,0,0,0.14) 52%, rgba(0,0,0,0.44) 100%), linear-gradient(90deg in oklab, ${{stops}})`;
+              return `${{hueShadeOverlay(avgBr)}}, linear-gradient(90deg in oklab, ${{stops}})`;
             }}
           }}
           if (isCTEntity(roomEnt)) {{
-            const [top, mid, bot] = kelvinTriple(roomEnt.attributes.color_temp_kelvin);
-            return `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+            return hueVerticalGradient(kelvinRGB(roomEnt.attributes.color_temp_kelvin), avgBr);
           }}
           const rgb = roomEnt.attributes.rgb_color;
           if (rgb) {{
-            const top = [Math.min(255, Math.round(rgb[0] + (255 - rgb[0]) * 0.12)), Math.min(255, Math.round(rgb[1] + (255 - rgb[1]) * 0.12)), Math.min(255, Math.round(rgb[2] + (255 - rgb[2]) * 0.12))];
-            const mid = [Math.round(rgb[0] * 0.70), Math.round(rgb[1] * 0.70), Math.round(rgb[2] * 0.70)];
-            const bot = [Math.round(rgb[0] * 0.36), Math.round(rgb[1] * 0.36), Math.round(rgb[2] * 0.36)];
-            return `linear-gradient(180deg, ${{rgbCss(top)}} 0%, ${{rgbCss(mid)}} 52%, ${{rgbCss(bot)}} 100%)`;
+            return hueVerticalGradient(satRich(rgb, avgBr), avgBr);
           }}
           return '{active_bg_css}';
         ]]]"""
@@ -370,7 +372,7 @@ class HueDashboardBuilder:
                       : `<svg viewBox="0 0 24 24" width="26" height="26" style="display:block;transform:translateX(1.5px);"><path fill="#ffffff" d="M8.5 5.14c-1.08-.65-2.5.12-2.5 1.38v10.96c0 1.26 1.42 2.03 2.5 1.38l9.14-5.48c1.05-.63 1.05-2.13 0-2.76L8.5 5.14z"/></svg>`;
                     return `<div style="width:50px;height:50px;border-radius:50%;background:${{discBg}};box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">${{svg}}</div>`;
                   }}
-                  const inner = {'""' if is_solid_dot else f'`<ha-icon icon="{icon}" style="--mdc-icon-size:24px;color:#ffffff;"></ha-icon>`'};
+                  const inner = {'""' if is_solid_dot else f'`<ha-icon icon="{icon}" style="--mdc-icon-size:28px;color:#ffffff;"></ha-icon>`'};
                   return `<div style="width:50px;height:50px;border-radius:50%;background:{circle_bg};box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">${{inner}}</div>`;
                 ]]]"""
             },
@@ -660,7 +662,12 @@ class HueDashboardBuilder:
         light_members = [e for e in member_ids if e.startswith("light.")]
         extra_on, tap_action = self._room_toggle_action(room["entity"])
         header_fg_js = make_room_fg_js(member_ids)
-        header_btn_bg_js = header_fg_js.replace("return lum > 185 ? '#1b1b1d' : '#ffffff';", "return lum > 185 ? 'rgba(0,0,0,0.08)' : 'rgba(0,0,0,0.22)';").replace("return '#ffffff';", "return 'rgba(255,255,255,0.08)';")
+        header_btn_bg_js = make_room_fg_js(
+            member_ids,
+            dark="rgba(0,0,0,0.08)",
+            light="rgba(0,0,0,0.22)",
+            off="rgba(255,255,255,0.08)",
+        )
         toggle_card = self._make_pill_toggle(
             room["entity"],
             on_color="rgba(0,0,0,0.24)",
@@ -729,6 +736,15 @@ class HueDashboardBuilder:
             },
             "card_mod": {"style": f":host {{ position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; height: auto !important; z-index: 40 !important; display: block !important; width: 100% !important; max-width: none !important; margin: 0 !important; }} ha-card {{ width: 100% !important; max-width: none !important; margin: 0 !important; border-radius: 0 0 16px 16px !important; padding-top: calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px), {self.status_bar_min_px}px) + 12px) !important; }}" + HUE_FADE_CARD_MOD},
         }
+
+    def _make_ambient_bg(self, member_entities: list[str] | None = None, ambient: bool = False) -> dict[str, Any]:
+        cfg: dict[str, Any] = {
+            "type": "custom:hue-style-ambient-bg",
+            "ambient": ambient,
+        }
+        if member_entities:
+            cfg["entities"] = member_entities
+        return cfg
 
     def _make_top_spacer(self, height_px: str) -> dict[str, Any]:
         return {"type": "custom:button-card", "tap_action": {"action": "none"}, "styles": {"card": [{"background": "transparent"}, {"border": "none"}, {"box-shadow": "none"}, {"padding": "0px"}, {"height": height_px}]}}
@@ -826,6 +842,7 @@ class HueDashboardBuilder:
     ) -> dict[str, Any]:
         member_ids = [e for e, _, _ in room["lights"]]
         cards: list[dict[str, Any]] = [
+            self._make_ambient_bg(ambient=False),
             self._make_room_header(room),
             self._make_top_spacer(f"{self.room_top_spacer_px}px"),
         ]
@@ -883,6 +900,7 @@ class HueDashboardBuilder:
             "path": room["slug"],
             "icon": room["icon"],
             "subview": True,
+            "background": "#141416",
             "cards": [{"type": "vertical-stack", "cards": cards}],
         }
 
@@ -1184,7 +1202,12 @@ class HueDashboardBuilder:
         rooms, zones, scenes_by_group, all_switches, all_sensors, all_automations, sync_entities = self.discover()
         all_room_entities = [r["entity"] for r in rooms]
 
+        all_member_ids = list(dict.fromkeys([
+            *(e for r in rooms for e, _, _ in r["lights"]),
+            *(e for z in zones for e, _, _ in z["lights"]),
+        ]))
         home_cards: list[dict[str, Any]] = [
+            self._make_ambient_bg(member_entities=all_member_ids, ambient=True),
             self._make_tab_header("Home", all_room_entities=all_room_entities, show_all_toggle=True),
         ]
         if sync_entities:
@@ -1201,10 +1224,12 @@ class HueDashboardBuilder:
             "title": "Home",
             "path": "home",
             "icon": "mdi:home",
+            "background": "#141416",
             "cards": [{"type": "vertical-stack", "cards": home_cards}],
         }
 
         auto_cards: list[dict[str, Any]] = [
+            self._make_ambient_bg(ambient=False),
             self._make_tab_header("Automations"),
             self._make_section_label("Hue Bridge Routines"),
         ]
@@ -1215,11 +1240,13 @@ class HueDashboardBuilder:
             "title": "Automations",
             "path": "automations",
             "icon": "mdi:lightning-bolt",
+            "background": "#141416",
             "cards": [{"type": "vertical-stack", "cards": auto_cards}],
         }
 
         sw_cards = [self._make_control_card(evs, lbl, bat, ico) for evs, lbl, bat, ico in all_switches]
         switches_stack: list[dict[str, Any]] = [
+            self._make_ambient_bg(ambient=False),
             self._make_tab_header("Switches"),
             self._make_section_label("Hue Dimmer Switches & Buttons"),
             {
@@ -1239,6 +1266,7 @@ class HueDashboardBuilder:
             "title": "Switches",
             "path": "switches",
             "icon": "mdi:remote",
+            "background": "#141416",
             "cards": [{"type": "vertical-stack", "cards": switches_stack}],
         }
 

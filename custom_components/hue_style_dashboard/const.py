@@ -35,7 +35,7 @@ SERVICE_SET_SCENE_SPEED = "set_scene_speed"
 
 # Built-in live-updating brightness slider JS module served by this integration.
 SLIDER_JS_URL = "/hue_style_dashboard/hue-style-slider.js"
-SLIDER_JS_VERSION = "1.4.5"
+SLIDER_JS_VERSION = "1.4.9"
 
 # External HACS / Lovelace cards required for layout and controls (never bundled).
 REQUIRED_RESOURCES = {
