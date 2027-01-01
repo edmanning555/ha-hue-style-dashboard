@@ -12,7 +12,7 @@ const SLIDER_STYLE = `
     box-sizing: border-box;
     user-select: none;
     -webkit-user-select: none;
-    touch-action: none;
+    touch-action: pan-y;
   }
   .hit-area {
     position: relative;
@@ -21,7 +21,7 @@ const SLIDER_STYLE = `
     display: flex;
     align-items: center;
     cursor: pointer;
-    touch-action: none;
+    touch-action: pan-y;
   }
   .track {
     position: relative;
@@ -75,6 +75,10 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._config = null;
     this._hass = null;
     this._dragging = false;
+    this._pendingTouch = false;
+    this._pointerId = null;
+    this._startX = 0;
+    this._startY = 0;
     this._value = 0;
     this._lastSentPct = null;
     this._lastSendTime = 0;
@@ -105,7 +109,7 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._hitArea.addEventListener("pointerdown", (e) => this._onPointerDown(e));
     this._hitArea.addEventListener("pointermove", (e) => this._onPointerMove(e));
     this._hitArea.addEventListener("pointerup", (e) => this._onPointerUp(e));
-    this._hitArea.addEventListener("pointercancel", (e) => this._onPointerUp(e));
+    this._hitArea.addEventListener("pointercancel", (e) => this._onPointerCancel(e));
   }
 
   setConfig(config) {
@@ -244,23 +248,55 @@ class HueStyleBrightnessSlider extends HTMLElement {
     }
   }
 
-  _onPointerDown(e) {
-    if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
-    e.stopPropagation();
-    e.preventDefault();
+  _beginDrag(e) {
+    this._pendingTouch = false;
     this._dragging = true;
+    this._pointerId = e.pointerId;
     this.classList.add("dragging");
     this._lastSentPct = null;
     try {
       this._hitArea.setPointerCapture(e.pointerId);
     } catch (_) {}
+  }
+
+  _onPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+    e.stopPropagation();
+    this._pointerId = e.pointerId;
+    if (e.pointerType === "touch") {
+      // Wait for horizontal movement (or a clean tap release) before dimming so vertical scrolls win.
+      this._pendingTouch = true;
+      this._startX = e.clientX;
+      this._startY = e.clientY;
+      return;
+    }
+    e.preventDefault();
+    this._beginDrag(e);
     const pct = this._pctFromEvent(e);
     this._applyVisual(pct / 100, true);
     this._scheduleSend(pct);
   }
 
   _onPointerMove(e) {
-    if (!this._dragging) return;
+    if (this._pendingTouch && e.pointerId === this._pointerId) {
+      const dx = Math.abs(e.clientX - this._startX);
+      const dy = Math.abs(e.clientY - this._startY);
+      if (dx < 6 && dy < 6) return;
+      if (dy > dx) {
+        // Vertical scroll intent: abort and let the page scroll cleanly.
+        this._pendingTouch = false;
+        this._pointerId = null;
+        return;
+      }
+      e.stopPropagation();
+      e.preventDefault();
+      this._beginDrag(e);
+      const pct = this._pctFromEvent(e);
+      this._applyVisual(pct / 100, true);
+      this._scheduleSend(pct);
+      return;
+    }
+    if (!this._dragging || e.pointerId !== this._pointerId) return;
     e.stopPropagation();
     e.preventDefault();
     const pct = this._pctFromEvent(e);
@@ -269,9 +305,21 @@ class HueStyleBrightnessSlider extends HTMLElement {
   }
 
   _onPointerUp(e) {
+    if (e.pointerId !== this._pointerId) return;
+    if (this._pendingTouch) {
+      // Deliberate stationary tap on the slider bar.
+      e.stopPropagation();
+      this._pendingTouch = false;
+      this._pointerId = null;
+      const pct = this._pctFromEvent(e);
+      this._applyVisual(pct / 100, true);
+      this._send(pct, true);
+      return;
+    }
     if (!this._dragging) return;
     e.stopPropagation();
     this._dragging = false;
+    this._pointerId = null;
     this.classList.remove("dragging");
     try {
       this._hitArea.releasePointerCapture(e.pointerId);
@@ -283,6 +331,22 @@ class HueStyleBrightnessSlider extends HTMLElement {
     const pct = this._pctFromEvent(e);
     this._applyVisual(pct / 100, true);
     this._send(pct, true);
+  }
+
+  _onPointerCancel(e) {
+    if (e.pointerId !== this._pointerId && this._pointerId !== null) return;
+    this._pendingTouch = false;
+    this._dragging = false;
+    this._pointerId = null;
+    this.classList.remove("dragging");
+    if (this._throttleTimer) {
+      clearTimeout(this._throttleTimer);
+      this._throttleTimer = null;
+    }
+    try {
+      this._hitArea.releasePointerCapture(e.pointerId);
+    } catch (_) {}
+    this._renderFromState();
   }
 }
 
