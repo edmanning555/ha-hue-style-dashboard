@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up Hue-Style Lighting Dashboard",
-        "description": "Creates an unofficial, auto-discovering Hue-inspired Lovelace dashboard from your Home Assistant rooms, lights, scenes, switches, and Bridge automations.",
+        "description": "Creates an unofficial, auto-discovering Hue-inspired Lovelace dashboard strategy. After setup, create a new dashboard and paste `strategy: { type: custom:hue-style }` in Raw configuration editor.",
         "data": {
           "url_path": "Dashboard URL path",
           "title": "Sidebar title",
@@ -19,10 +19,22 @@
           "wordmark_font": "Header wordmark font stack",
           "body_font": "Card body font stack"
         }
+      },
+      "hue_bridge": {
+        "title": "Pair local Hue Bridge (optional)",
+        "description": "Detected Bridge: {discovered}. For exact Hue fixture icons, real scene colour palettes, routine schedules, and unreachable badges (stored using this integration's own read-only key), press the physical link button on your Hue Bridge and click Submit within 30 seconds — or enable Skip to finish setup using Home Assistant defaults.",
+        "data": {
+          "bridge_host": "Hue Bridge IP address or hostname",
+          "skip_pairing": "Skip Bridge pairing for now"
+        }
       }
     },
     "error": {
-      "invalid_url_path": "Use lowercase letters, numbers, hyphens, or underscores only (e.g. hue-style)."
+      "invalid_url_path": "Use lowercase letters, numbers, hyphens, or underscores only (e.g. hue-style).",
+      "invalid_bridge_host": "Please enter a valid Hue Bridge IP address or hostname.",
+      "cannot_connect_bridge": "Could not connect to the Hue Bridge at that address.",
+      "link_button_not_pressed": "Link button was not pressed. Press the button on your Hue Bridge and try again within 30 seconds.",
+      "bridge_pairing_failed": "Hue Bridge pairing failed. Check the address and try again."
     },
     "abort": {
       "already_configured": "A Hue-Style Lighting Dashboard with this URL path is already configured."
@@ -74,7 +86,7 @@
         "title": "Manage room lights, toggles & sensors",
         "description": "Pick a room to add or remove non-Hue lights, smart plugs, switches, toggles, or room sensors.",
         "data": {
-          "room_entity": "Room"
+          "room_entity": "[%key:component::hue_style_dashboard::options::step::room_customize::data::room_entity%]"
         }
       },
       "room_extras_edit": {
@@ -96,8 +108,8 @@
         "title": "Customize {room_name}",
         "description": "Leave fields blank to use automatic Hue defaults. Lower sort order numbers appear higher on the Home screen.",
         "data": {
-          "name": "Custom display name (optional)",
-          "icon": "Custom icon (optional)",
+          "name": "[%key:component::hue_style_dashboard::options::step::entity_customize_edit::data::name%]",
+          "icon": "[%key:component::hue_style_dashboard::options::step::entity_customize_edit::data::icon%]",
           "order": "Sort order (1 = top, optional)",
           "hidden": "Hide this room from the dashboard",
           "reset": "Reset all custom overrides for this room"

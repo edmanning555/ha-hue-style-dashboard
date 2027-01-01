@@ -277,6 +277,46 @@ def _parse_behavior_automation(
     }
 
 
+async def async_discover_hue_bridge_host(hass: HomeAssistant, timeout_s: float = 1.5) -> str | None:
+    """Discover a local Hue Bridge IPv4 address via zeroconf (_hue._tcp.local.)."""
+    try:
+        from homeassistant.components import zeroconf
+        from zeroconf import ServiceStateChange
+        from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Zeroconf unavailable for Hue Bridge discovery: %s", err)
+        return None
+
+    found: asyncio.Future[str] = hass.loop.create_future()
+
+    async def _resolve_service(zc_inst: Any, service_type: str, name: str) -> None:
+        if found.done():
+            return
+        info = AsyncServiceInfo(service_type, name)
+        if await info.async_request(zc_inst, 1500):
+            addrs = info.parsed_scoped_addresses()
+            ipv4 = next((a for a in addrs if "." in a), None)
+            if ipv4 and not found.done():
+                found.set_result(ipv4)
+
+    def _on_state_change(zeroconf_inst: Any, service_type: str, name: str, state_change: Any) -> None:
+        if state_change is ServiceStateChange.Added and not found.done():
+            hass.async_create_task(_resolve_service(zeroconf_inst, service_type, name))
+
+    try:
+        aiozc = await zeroconf.async_get_async_instance(hass)
+        browser = AsyncServiceBrowser(aiozc.zeroconf, ["_hue._tcp.local."], handlers=[_on_state_change])
+        try:
+            return await asyncio.wait_for(found, timeout=timeout_s)
+        except TimeoutError:
+            return None
+        finally:
+            await browser.async_cancel()
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Hue Bridge mDNS discovery skipped: %s", err)
+        return None
+
+
 async def async_pair_hue_bridge(hass: HomeAssistant, host: str) -> tuple[str | None, str | None]:
     """Pair with a local Hue Bridge using its physical link button and return (api_key, error_key)."""
     clean_host = host.strip().removeprefix("https://").removeprefix("http://").rstrip("/")

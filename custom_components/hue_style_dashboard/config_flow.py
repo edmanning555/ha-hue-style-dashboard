@@ -49,7 +49,7 @@ from .const import (
     DEFAULT_WORDMARK_FONT,
     DOMAIN,
 )
-from .hue_bridge import async_pair_hue_bridge
+from .hue_bridge import async_discover_hue_bridge_host, async_pair_hue_bridge
 from .palettes import slugify
 
 URL_PATH_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -104,6 +104,9 @@ class HueStyleConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._pending_data: dict[str, Any] = {}
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -113,19 +116,54 @@ class HueStyleConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(url_path)
                 self._abort_if_unique_id_configured()
-                data = {
+                self._pending_data = {
                     **user_input,
                     CONF_URL_PATH: url_path,
                     CONF_STATUS_BAR_MIN_PX: int(user_input[CONF_STATUS_BAR_MIN_PX]),
                     CONF_ROOM_TOP_SPACER_PX: int(user_input[CONF_ROOM_TOP_SPACER_PX]),
                     CONF_OVERRIDES_PATH: user_input.get(CONF_OVERRIDES_PATH, "").strip(),
                 }
-                return self.async_create_entry(title=data[CONF_TITLE], data=data)
+                return await self.async_step_hue_bridge()
 
         return self.async_show_form(
             step_id="user",
             data_schema=_build_schema(user_input or {}, include_url_path=True),
             errors=errors,
+        )
+
+    async def async_step_hue_bridge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Optional Step 2: pair with a local Hue Bridge using its physical link button."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = (user_input.get(CONF_BRIDGE_HOST) or "").strip()
+            if user_input.get("skip_pairing") or not host:
+                return self.async_create_entry(title=self._pending_data[CONF_TITLE], data=self._pending_data)
+            api_key, err = await async_pair_hue_bridge(self.hass, host)
+            if err or not api_key:
+                errors["base"] = err or "bridge_pairing_failed"
+            else:
+                clean_host = host.removeprefix("https://").removeprefix("http://").rstrip("/")
+                data = {
+                    **self._pending_data,
+                    CONF_BRIDGE_HOST: clean_host,
+                    CONF_BRIDGE_API_KEY: api_key,
+                }
+                return self.async_create_entry(title=data[CONF_TITLE], data=data)
+
+        discovered = await async_discover_hue_bridge_host(self.hass)
+        default_host = (user_input or {}).get(CONF_BRIDGE_HOST) or discovered or ""
+        return self.async_show_form(
+            step_id="hue_bridge",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_BRIDGE_HOST, default=default_host): selector.TextSelector(),
+                    vol.Optional("skip_pairing", default=False): selector.BooleanSelector(),
+                }
+            ),
+            errors=errors,
+            description_placeholders={
+                "discovered": discovered or "none found automatically — enter IP manually or skip"
+            },
         )
 
     @staticmethod
@@ -226,14 +264,17 @@ class HueStyleOptionsFlow(OptionsFlow):
     async def async_step_hue_bridge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Optionally pair with a local Hue Bridge using its physical link button."""
         errors: dict[str, str] = {}
-        current_host = self.config_entry.options.get(CONF_BRIDGE_HOST) or ""
-        is_paired = bool(current_host and self.config_entry.options.get(CONF_BRIDGE_API_KEY))
+        merged = {**self.config_entry.data, **self.config_entry.options}
+        current_host = (merged.get(CONF_BRIDGE_HOST) or "").strip()
+        is_paired = bool(current_host and (merged.get(CONF_BRIDGE_API_KEY) or "").strip())
 
         if user_input is not None:
             if is_paired and user_input.get("unpair"):
-                options = dict(self.config_entry.options)
-                options.pop(CONF_BRIDGE_HOST, None)
-                options.pop(CONF_BRIDGE_API_KEY, None)
+                options = {
+                    **self.config_entry.options,
+                    CONF_BRIDGE_HOST: "",
+                    CONF_BRIDGE_API_KEY: "",
+                }
                 return self.async_create_entry(title="", data=options)
 
             host = (user_input.get(CONF_BRIDGE_HOST) or "").strip()
@@ -252,10 +293,14 @@ class HueStyleOptionsFlow(OptionsFlow):
                     }
                     return self.async_create_entry(title="", data=options)
 
+        suggested_host = current_host
+        if not suggested_host and user_input is None:
+            suggested_host = await async_discover_hue_bridge_host(self.hass) or ""
+
         fields: dict[Any, Any] = {
             vol.Optional(
                 CONF_BRIDGE_HOST,
-                default=(user_input or {}).get(CONF_BRIDGE_HOST, current_host),
+                default=(user_input or {}).get(CONF_BRIDGE_HOST, suggested_host),
             ): selector.TextSelector(),
         }
         if is_paired:
