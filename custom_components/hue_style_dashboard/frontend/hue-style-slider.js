@@ -578,10 +578,11 @@ class HueStyleRoomCard extends HTMLElement {
     this._retryTimer = null;
     this._retries = 0;
     this._loadedEntity = null;
+    this._resizeObserver = null;
     this._container = document.createElement("div");
-    this._container.style.cssText = "display:block;width:100%;";
+    this._container.style.cssText = "display:block;width:100%;height:100%;";
     const style = document.createElement("style");
-    style.textContent = ":host { display: block; width: 100%; }";
+    style.textContent = ":host { display: block; width: 100%; height: 100%; }";
     this.shadowRoot.appendChild(style);
     this.shadowRoot.appendChild(this._container);
   }
@@ -641,12 +642,58 @@ class HueStyleRoomCard extends HTMLElement {
     if (this._config && this._hass && !this._card && !this._fetching) {
       this._loadCard();
     }
+    this._startResizeObserver();
   }
 
   disconnectedCallback() {
     if (this._retryTimer) {
       clearTimeout(this._retryTimer);
       this._retryTimer = null;
+    }
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+  }
+
+  _isConstrainedToOneRow(h) {
+    if (h <= 0 || h >= 78) return false;
+    let el = this;
+    for (let i = 0; i < 6 && el; i += 1) {
+      const parent = el.parentElement || (el.getRootNode && el.getRootNode().host);
+      if (!parent || parent === document.body) break;
+      const gr = getComputedStyle(parent).gridRowEnd;
+      if (gr && gr !== "auto") {
+        return gr === "span 1" || gr === "1";
+      }
+      el = parent;
+    }
+    return false;
+  }
+
+  _startResizeObserver() {
+    if (this._resizeObserver || typeof ResizeObserver === "undefined") return;
+    this._resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry || !this._card || (this._config && this._config.show_slider === false)) return;
+      const h = entry.contentRect.height;
+      if (h <= 0) return;
+      if (this._isConstrainedToOneRow(h)) {
+        this._card.setAttribute("data-hue-tight", "");
+      } else {
+        this._card.removeAttribute("data-hue-tight");
+      }
+    });
+    this._resizeObserver.observe(this);
+  }
+
+  _syncTightState() {
+    if (!this._card || (this._config && this._config.show_slider === false)) return;
+    const h = this.getBoundingClientRect().height;
+    if (this._isConstrainedToOneRow(h)) {
+      this._card.setAttribute("data-hue-tight", "");
+    } else if (h >= 78) {
+      this._card.removeAttribute("data-hue-tight");
     }
   }
 
@@ -655,18 +702,17 @@ class HueStyleRoomCard extends HTMLElement {
   }
 
   getGridOptions() {
-    const compact = this._config && this._config.show_slider === false;
     return {
       columns: 12,
       min_columns: 6,
-      rows: compact ? 1 : 2,
-      min_rows: compact ? 1 : 2,
+      rows: "auto",
+      min_rows: 1,
     };
   }
 
   _renderPlaceholder() {
     const h = this._config && this._config.show_slider === false ? 70 : 98;
-    this._container.innerHTML = `<div style="height:${h}px;border-radius:10px;background:linear-gradient(180deg,#3c3a37 0%,#343230 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.06),0 2px 6px rgba(0,0,0,0.30);"></div>`;
+    this._container.innerHTML = `<div style="min-height:${h}px;height:100%;border-radius:10px;background:linear-gradient(180deg,#3c3a37 0%,#343230 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.06),0 2px 6px rgba(0,0,0,0.30);"></div>`;
   }
 
   _renderError(message) {
@@ -703,8 +749,28 @@ class HueStyleRoomCard extends HTMLElement {
       "margin-bottom",
       ov.margin_bottom !== undefined ? ov.margin_bottom : "0px"
     );
+    this._applyStyleEntry(cfg.styles.card, "height", "100%");
+    this._applyStyleEntry(cfg.styles.card, "box-sizing", "border-box");
 
-    if (ov.show_slider === false) {
+    const compact = ov.show_slider === false;
+    const baseCardMod = cfg.card_mod && typeof cfg.card_mod.style === "string" ? cfg.card_mod.style : "";
+    const alignCss = compact ? "align-content: center !important;" : "align-content: space-between !important;";
+    const tightCss = compact
+      ? ""
+      : `
+:host([data-hue-tight]) ha-card { padding: 4px 14px 4px 14px !important; }
+:host([data-hue-tight]) #container {
+  grid-template-rows: 28px 18px !important;
+  row-gap: 2px !important;
+  align-content: center !important;
+}
+:host([data-hue-tight]) #slider { margin-top: -2px !important; }`;
+    cfg.card_mod = {
+      ...(cfg.card_mod || {}),
+      style: `${baseCardMod}\n:host { display: block !important; width: 100% !important; height: 100% !important; }\nha-card { height: 100% !important; box-sizing: border-box !important; }\n#container { height: 100% !important; ${alignCss} }${tightCss}`,
+    };
+
+    if (compact) {
       if (cfg.custom_fields) {
         delete cfg.custom_fields.slider;
       }
@@ -760,6 +826,8 @@ class HueStyleRoomCard extends HTMLElement {
       this._container.appendChild(cardEl);
       this._card = cardEl;
       this._loadedEntity = entityId;
+      this._syncTightState();
+      this._startResizeObserver();
     } catch (err) {
       if (seq !== this._fetchSeq) return;
       this._loadedEntity = entityId;
