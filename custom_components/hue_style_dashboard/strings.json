@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up Hue-Style Lighting Dashboard",
-        "description": "Creates an unofficial, auto-discovering Hue-inspired Lovelace dashboard strategy. After setup, create a new dashboard and paste `strategy: { type: custom:hue-style }` in Raw configuration editor.",
+        "description": "Creates an unofficial, auto-discovering Hue-inspired Lovelace dashboard strategy. After setup, create a new dashboard and set its Raw configuration editor YAML to strategy -> type: custom:hue-style (see README).",
         "data": {
           "url_path": "Dashboard URL path",
           "title": "Sidebar title",
