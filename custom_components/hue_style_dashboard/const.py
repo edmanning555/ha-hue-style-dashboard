@@ -26,6 +26,8 @@ CONF_EXCLUDED_ENTITIES = "excluded_entities"
 CONF_ROOM_CUSTOMIZATIONS = "room_customizations"
 CONF_ENTITY_CUSTOMIZATIONS = "entity_customizations"
 CONF_CUSTOM_ROOMS = "custom_rooms"
+CONF_BRIDGE_HOST = "bridge_host"
+CONF_BRIDGE_API_KEY = "bridge_api_key"
 
 DEFAULT_URL_PATH = "hue-style"
 DEFAULT_TITLE = "Lighting"
@@ -50,7 +52,7 @@ SERVICE_SET_SCENE_SPEED = "set_scene_speed"
 
 # Built-in live-updating brightness slider & reusable room card JS module.
 SLIDER_JS_URL = "/hue_style_dashboard/hue-style-slider.js"
-SLIDER_JS_VERSION = "1.5.7"
+SLIDER_JS_VERSION = "1.6.1"
 
 # External HACS / Lovelace cards required for layout and controls (never bundled).
 REQUIRED_RESOURCES = {

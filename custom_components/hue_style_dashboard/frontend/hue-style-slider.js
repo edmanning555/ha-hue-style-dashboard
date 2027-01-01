@@ -119,7 +119,7 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._config = {
       ...config,
       throttle_ms: 100,
-      transition_ms: 100,
+      transition_ms: 0,
     };
     this._renderFromState();
   }
@@ -195,15 +195,15 @@ class HueStyleBrightnessSlider extends HTMLElement {
 
   _send(pct, isFinal = false) {
     if (!this._hass || !this._config) return;
-    if (!isFinal && this._lastSentPct !== null && Math.abs(pct - this._lastSentPct) < 2) {
+    if (!isFinal && this._lastSentPct !== null && Math.abs(pct - this._lastSentPct) < 1) {
       return;
     }
     this._lastSentPct = pct;
     this._lastSendTime = Date.now();
-    this._ignoreExternalUntil = Date.now() + 900;
+    this._ignoreExternalUntil = Date.now() + 1000;
     this._sawOnSinceSend = false;
 
-    const transitionMs = isFinal ? 100 : this._config.transition_ms;
+    const transitionMs = isFinal ? 80 : 0;
     if (typeof this._hass.callWS === "function") {
       this._hass
         .callWS({
@@ -779,8 +779,27 @@ class HueStyleRoomCard extends HTMLElement {
     this._container.innerHTML = `<div style="min-height:${h}px;height:100%;border-radius:10px;background:linear-gradient(180deg,#3c3a37 0%,#343230 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.06),0 2px 6px rgba(0,0,0,0.30);"></div>`;
   }
 
-  _renderError(message) {
-    this._container.innerHTML = `<div style="padding:14px 16px;border-radius:10px;background:#2c2d30;color:rgba(255,255,255,0.85);font-size:12.5px;line-height:1.4;border:1px solid rgba(255,255,255,0.10);">${message}</div>`;
+  _renderError(prefix, codeText, suffix, detailText) {
+    const box = document.createElement("div");
+    box.style.cssText =
+      "padding:14px 16px;border-radius:10px;background:#2c2d30;color:rgba(255,255,255,0.85);font-size:12.5px;line-height:1.4;border:1px solid rgba(255,255,255,0.10);";
+    box.appendChild(document.createTextNode(prefix));
+    if (codeText) {
+      const code = document.createElement("code");
+      code.textContent = codeText;
+      box.appendChild(code);
+    }
+    if (suffix) {
+      box.appendChild(document.createTextNode(suffix));
+    }
+    if (detailText) {
+      box.appendChild(document.createElement("br"));
+      const span = document.createElement("span");
+      span.style.opacity = "0.65";
+      span.textContent = detailText;
+      box.appendChild(span);
+    }
+    this._container.replaceChildren(box);
   }
 
   _applyStyleEntry(list, prop, value) {
@@ -872,11 +891,12 @@ class HueStyleRoomCard extends HTMLElement {
           }, delay);
           return;
         }
-        const avail = resp && Array.isArray(resp.available) && resp.available.length
-          ? `<br><span style="opacity:0.65;">Available: ${resp.available.join(", ")}</span>`
-          : "";
+        const availText =
+          resp && Array.isArray(resp.available) && resp.available.length
+            ? `Available: ${resp.available.join(", ")}`
+            : "";
         this._loadedEntity = entityId;
-        this._renderError(`Room <code>${entityId}</code> was not found in Hue-Style Lighting Dashboard.${avail}`);
+        this._renderError("Room ", entityId, " was not found in Hue-Style Lighting Dashboard.", availText);
         return;
       }
 
@@ -886,8 +906,7 @@ class HueStyleRoomCard extends HTMLElement {
 
       const cardEl = helpers.createCardElement(finalCfg);
       cardEl.hass = this._hass;
-      this._container.innerHTML = "";
-      this._container.appendChild(cardEl);
+      this._container.replaceChildren(cardEl);
       this._card = cardEl;
       this._loadedEntity = entityId;
       this._syncTightState();
@@ -895,7 +914,8 @@ class HueStyleRoomCard extends HTMLElement {
     } catch (err) {
       if (seq !== this._fetchSeq) return;
       this._loadedEntity = entityId;
-      this._renderError(`Failed to load Hue-Style room card for <code>${entityId}</code>: ${err && err.message ? err.message : err}`);
+      const errMsg = err && err.message ? err.message : String(err);
+      this._renderError("Failed to load Hue-Style room card for ", entityId, `: ${errMsg}`, "");
     } finally {
       if (seq === this._fetchSeq) {
         this._fetching = false;
@@ -1110,4 +1130,51 @@ if (!window.customCards.some((c) => c.type === "hue-style-room-card")) {
       "Reusable Hue-style room card (gradient, adaptive text, toggle & live slider) auto-synced from Hue-Style Lighting Dashboard.",
     preview: true,
   });
+}
+
+/**
+ * Custom Lovelace Dashboard Strategy for Hue-Style Lighting Dashboard.
+ * Generates the entire dashboard dynamically from the integration backend so
+ * no stored dashboard is ever overwritten and no internal HA collections are touched.
+ *
+ * Usage in any Lovelace dashboard (Raw configuration editor):
+ *   strategy:
+ *     type: custom:hue-style
+ */
+class HueStyleDashboardStrategy extends HTMLElement {
+  static async generate(config, hass) {
+    const reqUrlPath = config && typeof config.url_path === "string" ? config.url_path : undefined;
+    try {
+      const resp = await hass.callWS({
+        type: "hue_style_dashboard/get_dashboard_config",
+        ...(reqUrlPath ? { url_path: reqUrlPath } : {}),
+      });
+      if (resp && resp.config) {
+        return resp.config;
+      }
+    } catch (_err) {
+      // Fall through to helpful setup card below.
+    }
+    return {
+      title: "Hue-Style",
+      views: [
+        {
+          title: "Home",
+          path: "home",
+          cards: [
+            {
+              type: "markdown",
+              title: "Hue-Style Lighting Dashboard",
+              content:
+                "Dashboard configuration is still loading or not configured yet. Make sure the **Hue-Style Lighting Dashboard** integration is added under **Settings -> Devices & Services**, then refresh this page.",
+            },
+          ],
+        },
+      ],
+    };
+  }
+}
+
+if (!customElements.get("ll-strategy-dashboard-hue-style")) {
+  customElements.define("ll-strategy-dashboard-hue-style", HueStyleDashboardStrategy);
 }

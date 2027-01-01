@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import html
 import json
+import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -426,21 +428,26 @@ class HueDashboardBuilder:
         # Prefer calibrated official-style swatch colours for the 9 core functional scenes;
         # keep live Hue Bridge CLIP v2 palettes for all gallery/custom scenes.
         circle_bg = fallback_circle_bg if is_core_hue_scene else self.scene_palettes.get(scene_entity, fallback_circle_bg)
-        safe_label = scene_label.replace("'", "\\'")
+        label_js = json.dumps(scene_label)
+        scene_entity_js = json.dumps(scene_entity)
+        room_entity_js = json.dumps(room_entity)
+        active_bg_css = active_bg if "gradient" in active_bg else f"linear-gradient(180deg, {active_bg} 0%, #312316 100%)"
+        active_bg_css_js = json.dumps(active_bg_css)
+        icon_attr = html.escape(icon, quote=True)
+        circle_bg_attr = html.escape(circle_bg, quote=True)
         is_solid_dot = icon == "mdi:circle"
         member_ids = member_entities or []
         triggers = [select_entity, scene_entity, room_entity] + member_ids
-        active_bg_css = active_bg if "gradient" in active_bg else f"linear-gradient(180deg, {active_bg} 0%, #312316 100%)"
         dyn_flag = "true" if is_dynamic else "false"
         auto_dyn_flag = "true" if self.bridge_meta.scene_auto_dynamic.get(scene_entity) else "false"
         room_members_json = json.dumps(member_ids)
         active_card_bg_js = f"""[[[
-          if (!entity || entity.state !== '{safe_label}') {{
+          if (!entity || entity.state !== {label_js}) {{
             return '#2c2d30';
           }}
-          const roomEnt = states['{room_entity}'];
+          const roomEnt = states[{room_entity_js}];
           if (!roomEnt || roomEnt.state !== 'on') {{
-            return '{active_bg_css}';
+            return {active_bg_css_js};
           }}
           {HUE_COLOR_HELPERS_JS}
           const memberIds = {room_members_json};
@@ -468,7 +475,7 @@ class HueDashboardBuilder:
           if (rgb) {{
             return hueVerticalGradient(satRich(rgb, avgBr), avgBr);
           }}
-          return '{active_bg_css}';
+          return {active_bg_css_js};
         ]]]"""
         return {
             "type": "custom:button-card",
@@ -484,8 +491,8 @@ class HueDashboardBuilder:
                 "target": {"entity_id": scene_entity},
                 "data": {
                     "dynamic": f"""[[[
-                      const isActive = entity && entity.state === '{safe_label}';
-                      const canDyn = {dyn_flag} || (states['{scene_entity}'] && states['{scene_entity}'].attributes.is_dynamic === true);
+                      const isActive = entity && entity.state === {label_js};
+                      const canDyn = {dyn_flag} || (states[{scene_entity_js}] && states[{scene_entity_js}].attributes.is_dynamic === true);
                       const autoDyn = {auto_dyn_flag};
                       const isPlaying = {room_members_json}.some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette');
                       if (!isActive) return (autoDyn && canDyn);
@@ -495,8 +502,8 @@ class HueDashboardBuilder:
             },
             "custom_fields": {
                 "swatch": f"""[[[
-                  const isActive = entity && entity.state === '{safe_label}';
-                  const canDyn = {dyn_flag} || (states['{scene_entity}'] && states['{scene_entity}'].attributes.is_dynamic === true);
+                  const isActive = entity && entity.state === {label_js};
+                  const canDyn = {dyn_flag} || (states[{scene_entity_js}] && states[{scene_entity_js}].attributes.is_dynamic === true);
                   const isPlaying = {room_members_json}.some(id => states[id] && states[id].attributes.dynamics === 'dynamic_palette');
                   if (isActive && canDyn) {{
                     const discBg = isPlaying ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.24)';
@@ -505,8 +512,8 @@ class HueDashboardBuilder:
                       : `<svg viewBox="0 0 24 24" width="26" height="26" style="display:block;transform:translateX(1.5px);"><path fill="#ffffff" d="M8.5 5.14c-1.08-.65-2.5.12-2.5 1.38v10.96c0 1.26 1.42 2.03 2.5 1.38l9.14-5.48c1.05-.63 1.05-2.13 0-2.76L8.5 5.14z"/></svg>`;
                     return `<div style="width:50px;height:50px;border-radius:50%;background:${{discBg}};box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">${{svg}}</div>`;
                   }}
-                  const inner = {'""' if is_solid_dot else f'`<ha-icon icon="{icon}" style="--mdc-icon-size:28px;color:#ffffff;"></ha-icon>`'};
-                  return `<div style="width:50px;height:50px;border-radius:50%;background:{circle_bg};box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">${{inner}}</div>`;
+                  const inner = {'""' if is_solid_dot else f'`<ha-icon icon="{icon_attr}" style="--mdc-icon-size:28px;color:#ffffff;"></ha-icon>`'};
+                  return `<div style="width:50px;height:50px;border-radius:50%;background:{circle_bg_attr};box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">${{inner}}</div>`;
                 ]]]"""
             },
             "styles": {
@@ -514,7 +521,7 @@ class HueDashboardBuilder:
                     {"background": active_card_bg_js},
                     {"background-repeat": "no-repeat"},
                     {"border": "none"},
-                    {"box-shadow": f"""[[[ return entity && entity.state === '{safe_label}' ? 'inset 0 1px 0 rgba(255,255,255,0.14), 0 4px 12px rgba(0,0,0,0.34)' : 'none'; ]]]"""},
+                    {"box-shadow": f"""[[[ return entity && entity.state === {label_js} ? 'inset 0 1px 0 rgba(255,255,255,0.14), 0 4px 12px rgba(0,0,0,0.34)' : 'none'; ]]]"""},
                     {"border-radius": "12px"}, {"padding": "14px 6px 12px 6px"}, {"height": "108px"}, {"width": "100%"}, {"box-sizing": "border-box"},
                 ],
                 "grid": [{"grid-template-areas": '"swatch" "n"'}, {"grid-template-rows": "1fr 22px"}, {"justify-items": "center"}, {"align-items": "center"}, {"row-gap": "8px"}],
@@ -673,10 +680,10 @@ class HueDashboardBuilder:
         triggers = list(
             dict.fromkeys(e for e in (primary_entity, battery_entity, temp_entity, humidity_entity, lux_entity) if e)
         )
-        temp_js = f"states['{temp_entity}']" if temp_entity and temp_entity != primary_entity else "null"
-        hum_js = f"states['{humidity_entity}']" if humidity_entity and humidity_entity != primary_entity else "null"
-        lux_js = f"states['{lux_entity}']" if lux_entity and lux_entity != primary_entity else "null"
-        bat_js = f"states['{battery_entity}']" if battery_entity else "null"
+        temp_js = f"states[{json.dumps(temp_entity)}]" if temp_entity and temp_entity != primary_entity else "null"
+        hum_js = f"states[{json.dumps(humidity_entity)}]" if humidity_entity and humidity_entity != primary_entity else "null"
+        lux_js = f"states[{json.dumps(lux_entity)}]" if lux_entity and lux_entity != primary_entity else "null"
+        bat_js = f"states[{json.dumps(battery_entity)}]" if battery_entity else "null"
         return {
             "type": "custom:button-card",
             "entity": primary_entity,
@@ -687,6 +694,7 @@ class HueDashboardBuilder:
             "tap_action": {"action": "more-info"},
             "custom_fields": {
                 "meta": f"""[[[
+                  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
                   const parts = [];
                   const valid = (s) => s && s.state && s.state !== 'unknown' && s.state !== 'unavailable';
                   if (entity) {{
@@ -716,7 +724,7 @@ class HueDashboardBuilder:
                   if (valid(lx) && parts.length < 2) {{
                     parts.push(`${{Math.round(parseFloat(lx.state))}} lx`);
                   }}
-                  return `<span style="color:rgba(255,255,255,0.58);font-size:11.5px;font-weight:400;">${{parts.join(' · ')}}</span>`;
+                  return `<span style="color:rgba(255,255,255,0.58);font-size:11.5px;font-weight:400;">${{esc(parts.join(' · '))}}</span>`;
                 ]]]""",
                 "bat": f"""[[[
                   const bEnt = {bat_js};
@@ -767,10 +775,11 @@ class HueDashboardBuilder:
                     .map(id => states[id])
                     .find(s => s && ['streaming', 'active', 'on'].includes(String(s.state).toLowerCase()));
                   if (!active) return '';
+                  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
                   const label = (active.attributes.friendly_name || 'Hue Sync').replace('Hue Bridge Entertainment area ', '');
                   return `<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:linear-gradient(90deg, rgba(67,233,123,0.22) 0%, rgba(56,182,255,0.22) 50%, rgba(166,77,255,0.22) 100%);border:1px solid rgba(255,255,255,0.12);">
                     <ha-icon icon="mdi:television-ambient-light" style="--mdc-icon-size:20px;color:#ffffff;"></ha-icon>
-                    <span style="color:#ffffff;font-size:13px;font-weight:600;">Sync active · ${{label}}</span>
+                    <span style="color:#ffffff;font-size:13px;font-weight:600;">Sync active · ${{esc(label)}}</span>
                   </div>`;
                 ]]]"""
             },
@@ -785,6 +794,9 @@ class HueDashboardBuilder:
         }
 
     def _make_automation_card(self, switch_entity: str, title: str, subtitle: str, icon: str) -> dict[str, Any]:
+        safe_subtitle = "<br>".join(
+            html.escape(line) for line in re.split(r"<br\s*/?>|\r?\n", str(subtitle))
+        )
         return {
             "type": "custom:button-card",
             "entity": switch_entity,
@@ -793,7 +805,7 @@ class HueDashboardBuilder:
             "show_state": False,
             "tap_action": {"action": "toggle"},
             "custom_fields": {
-                "sub": f'<span style="color:rgba(255,255,255,0.58);font-size:12px;line-height:1.3;">{subtitle}</span>',
+                "sub": f'<span style="color:rgba(255,255,255,0.58);font-size:12px;line-height:1.3;">{safe_subtitle}</span>',
                 "toggle": {"card": self._make_pill_toggle(switch_entity, on_color="#1a73e8", off_color="rgba(255,255,255,0.20)", size="normal")},
             },
             "styles": {

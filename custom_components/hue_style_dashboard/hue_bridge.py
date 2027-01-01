@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 import logging
 from typing import Any
 
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -269,7 +268,7 @@ def _parse_behavior_automation(
             sub_lines.append(days_str)
         icon = "mdi:clock-outline"
 
-    subtitle = "<br>".join(sub_lines) if sub_lines else "Hue Bridge routine"
+    subtitle = "\n".join(sub_lines) if sub_lines else "Hue Bridge routine"
     return {
         "title": title,
         "subtitle": subtitle,
@@ -278,30 +277,38 @@ def _parse_behavior_automation(
     }
 
 
-def resolve_hue_v2_resource(
-    hass: HomeAssistant,
-    entity_id: str,
-    resource_type: str | None = None,
-) -> tuple[str, str, str, str] | None:
-    """Resolve (host, api_key, resource_type, uuid) for a Hue v2 entity."""
-    ent_reg = er.async_get(hass)
-    ent_entry = ent_reg.async_get(entity_id)
-    if not ent_entry or ent_entry.platform != "hue" or not ent_entry.config_entry_id or not ent_entry.unique_id:
-        return None
-    cfg_entry = hass.config_entries.async_get_entry(ent_entry.config_entry_id)
-    if not cfg_entry:
-        return None
-    host = cfg_entry.data.get(CONF_HOST)
-    api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
-    if not host or not api_key:
-        return None
-    if resource_type is None:
-        if ent_entry.domain == "scene":
-            resource_type = "scene"
-        else:
-            state = hass.states.get(entity_id)
-            resource_type = "grouped_light" if (state and state.attributes.get("is_hue_group")) else "light"
-    return host, api_key, resource_type, ent_entry.unique_id
+async def async_pair_hue_bridge(hass: HomeAssistant, host: str) -> tuple[str | None, str | None]:
+    """Pair with a local Hue Bridge using its physical link button and return (api_key, error_key)."""
+    clean_host = host.strip().removeprefix("https://").removeprefix("http://").rstrip("/")
+    if not clean_host:
+        return None, "invalid_bridge_host"
+    session = async_get_clientsession(hass, verify_ssl=False)
+    url = f"https://{clean_host}/api"
+    try:
+        async with session.post(
+            url,
+            json={"devicetype": "hue_style_dashboard#homeassistant"},
+            timeout=8,
+        ) as resp:
+            if resp.status >= 400:
+                return None, "cannot_connect_bridge"
+            body = await resp.json()
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Hue Bridge pairing error for %s: %s", clean_host, err)
+        return None, "cannot_connect_bridge"
+
+    if isinstance(body, list) and body:
+        item = body[0]
+        if isinstance(item, dict):
+            if "success" in item and isinstance(item["success"], dict):
+                username = item["success"].get("username")
+                if username:
+                    return str(username), None
+            if "error" in item and isinstance(item["error"], dict):
+                if item["error"].get("type") == 101:
+                    return None, "link_button_not_pressed"
+                return None, "bridge_pairing_failed"
+    return None, "bridge_pairing_failed"
 
 
 async def _fetch_json(session: Any, url: str, api_key: str) -> list[dict[str, Any]]:
@@ -316,19 +323,28 @@ async def _fetch_json(session: Any, url: str, api_key: str) -> list[dict[str, An
         return []
 
 
-async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetadata:
-    """Fetch room/light archetypes, scene palettes/auto_dynamic, automations, and switch rooms."""
+async def async_fetch_hue_bridge_metadata(
+    hass: HomeAssistant,
+    bridge_host: str | None = None,
+    bridge_api_key: str | None = None,
+) -> HueBridgeMetadata:
+    """Fetch read-only CLIP v2 metadata using this integration's own paired Bridge key."""
     meta = HueBridgeMetadata()
+    host = (bridge_host or "").strip().removeprefix("https://").removeprefix("http://").rstrip("/")
+    api_key = (bridge_api_key or "").strip()
+    if not host or not api_key:
+        return meta
+
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
 
-    # Index Hue entities by config_entry_id -> (domain, unique_id) -> entity_id
-    by_cfg: dict[str, dict[tuple[str, str], str]] = {}
+    # Index Hue entity unique_ids -> HA entity_id (no credentials read from hue integration).
+    ent_map: dict[tuple[str, str], str] = {}
     for entry in ent_reg.entities.values():
-        if entry.platform == "hue" and entry.config_entry_id and entry.unique_id:
-            by_cfg.setdefault(entry.config_entry_id, {})[(entry.domain, entry.unique_id)] = entry.entity_id
+        if entry.platform == "hue" and entry.unique_id:
+            ent_map[(entry.domain, entry.unique_id)] = entry.entity_id
 
-    if not by_cfg:
+    if not ent_map:
         return meta
 
     # Index Hue device UUID -> HA device display name (for switch_room_map)
@@ -344,15 +360,7 @@ async def async_fetch_hue_bridge_metadata(hass: HomeAssistant) -> HueBridgeMetad
 
     session = async_get_clientsession(hass, verify_ssl=False)
 
-    for cfg_id, ent_map in by_cfg.items():
-        cfg_entry = hass.config_entries.async_get_entry(cfg_id)
-        if not cfg_entry:
-            continue
-        host = cfg_entry.data.get(CONF_HOST)
-        api_key = cfg_entry.data.get(CONF_API_KEY) or cfg_entry.data.get(CONF_USERNAME)
-        if not host or not api_key:
-            continue
-
+    for _single in (True,):
         base = f"https://{host}/clip/v2/resource"
         (
             rooms_data,

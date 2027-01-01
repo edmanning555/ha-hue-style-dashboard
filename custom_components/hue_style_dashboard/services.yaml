@@ -44,7 +44,7 @@ toggle_all:
 
 set_scene_speed:
   name: Set dynamic scene speed
-  description: Sets the animation speed (0.0 to 1.0) of a Hue dynamic scene directly via the Hue Bridge CLIP v2 API.
+  description: Sets the animation speed (0.0 to 1.0) of a Hue dynamic scene via the public hue.activate_scene action.
   fields:
     scene_entity:
       name: Hue scene entity

@@ -26,19 +26,22 @@ Install via HACS, add the integration from **Settings → Devices & Services**, 
 - **Live auto-sync + device controls:** Listens to Home Assistant's device, entity, and area registries (with a 15-second debounce) and exposes a **Sync dashboard** button plus diagnostic status sensors (**Last synced**, **Discovered rooms**, **Discovered lights**) directly on the integration's device card.
 - **Reusable Room Card for any dashboard:** Includes `custom:hue-style-room-card` with a native Home Assistant visual editor (`getConfigElement`) so you can drop any auto-synced room, zone, or custom room card onto any other dashboard.
 - **Dynamic room & bulb gradients:** Concave brightness-weighted vertical gradients, shortest-arc OKLab multi-colour room gradients, adaptive dark/light text contrast, smooth cross-fade transitions, and a dynamic ambient backdrop glow on Home with scoped dark mode.
-- **Live-updating room dimmer sliders:** Built-in custom slider (`hue-style-brightness-slider`) with a direct local Hue Bridge CLIP v2 fast-path (`hue_style_dashboard/set_brightness`) and single-slot latest-value-wins pacing for smooth, real-time dimming while you drag (automatically falling back to `light.turn_on` for non-Hue lights).
+- **Live-updating room dimmer sliders:** Built-in custom slider (`hue-style-brightness-slider`) with single-slot latest-value-wins pacing calling Home Assistant's public `light.turn_on` action for smooth, real-time dimming while you drag (with touch direction-lock so scrolling stays effortless).
 - **Scenes & dynamic animations:** 2-row horizontally scrollable `MY SCENES` carousel using calibrated core scene discs + live Hue Bridge colour palettes, live room-matched active tile gradients, `auto_dynamic` first-tap animation support, and Play/Stop controls (`hue.activate_scene`).
 - **Non-Hue lights, plugs, sensors & custom rooms:** Automatically gathers non-Hue lights and room sensors (motion, contact, temperature, humidity, illuminance) in matching Home Assistant areas, with UI pickers to attach extra `light`/`switch`/`input_boolean`/`fan`/sensor entities to any room, create standalone custom (non-Hue) rooms, rename/re-icon/reorder/hide rooms & entities, or exclude unwanted entities from auto-discovery.
 - **Switch & battery cards:** Displays accessory icons, last-press timestamps, and colour-coded battery indicators across both room views and the dedicated `Switches` tab.
 - **Mobile-first layout:** Floating full-bleed room header with safe-area padding, frosted 3-tab bottom navigation (`HOME` · `AUTOMATIONS` · `SWITCHES`), and a top-left sidebar drawer toggle.
+- **Non-destructive Lovelace Dashboard Strategy:** Renders the entire dashboard dynamically via `strategy: { type: custom:hue-style }` — never overwrites stored dashboards and never modifies Home Assistant's internal dashboard collection.
 
 ---
 
-## How Local Hue Bridge CLIP v2 Metadata Is Used
+## Optional Local Hue Bridge Metadata Pairing
 
-During initial setup, Home Assistant startup, and every automatic or manual dashboard sync, the integration combines Home Assistant's states and registries with read-only metadata fetched directly over your local LAN from your Hue Bridge's CLIP v2 API. It reuses Home Assistant's existing Hue integration credentials — **no extra API keys or configuration are required**.
+By default, the integration uses only standard Home Assistant states and public actions (`light.turn_on`, `hue.activate_scene`) — **it never reads credentials from Home Assistant's built-in `hue` integration**.
 
-| CLIP v2 Resource | What It Enriches Automatically |
+If you want extra read-only metadata fetched directly over your local LAN from your Hue Bridge's CLIP v2 API, open **Settings → Devices & Services → Hue-Style Lighting Dashboard → Configure → Pair local Hue Bridge (optional)**, press the physical Link Button on your Bridge, enter its IP address, and submit within 30 seconds. The integration stores its **own** application key inside its own config entry and can be unpaired at any time.
+
+| Read-Only CLIP v2 Resource | What It Enriches Automatically |
 |---|---|
 | `GET /clip/v2/resource/room` & `zone` | Exact room & zone archetypes (`living_room`, `kids_bedroom`, `kitchen`, `bathroom`, `garden`, etc.) for accurate icons, plus optional **Show Hue Zones** support in Configure. |
 | `GET /clip/v2/resource/light` | Exact fixture archetypes (`hue_iris`, `hue_lily`, `ceiling_round`, `spot_bulb`, `table_shade`, `hue_lightstrip`, `plug`, etc.) for accurate light tile icons. |
@@ -46,9 +49,10 @@ During initial setup, Home Assistant startup, and every automatic or manual dash
 | `GET /clip/v2/resource/behavior_instance` | Routine trigger times (`07:30`), recurrence days (`Tu, We, Fr`), fade durations (`15 min`), sunset/sunrise offsets, and target room links for Hue Bridge automations. |
 | `GET /clip/v2/resource/zigbee_connectivity` | Tracks unreachable/powered-off bulbs so light tiles show a subtle `Unreachable` status when cut off at a wall switch. |
 | `GET /clip/v2/resource/entertainment_configuration` | Detects Hue Sync / Entertainment areas and shows a compact live `Sync active` banner on Home only while streaming. |
-| `PUT /clip/v2/resource/grouped_light/{id}` & `scene/{id}` | Powers the built-in `hue_style_dashboard/set_brightness` live-dimming fast-path (`200ms` latest-value-wins pacing) and the `hue_style_dashboard.set_scene_speed` service. |
 
-**Fallbacks & precedence:** UI customizations (from **Configure**) take priority over optional YAML overrides, which in turn take priority over auto-discovered metadata. If a Bridge is unreachable or for non-Hue entities, the integration falls back seamlessly to Home Assistant states, built-in icon/colour defaults, and `light.turn_on`.
+All light and scene control always goes through public Home Assistant actions (`light.turn_on` for dimming and `hue.activate_scene` for scenes and dynamic speed).
+
+**Fallbacks & precedence:** UI customizations (from **Configure**) take priority over optional YAML overrides, which in turn take priority over auto-discovered metadata. If you do not pair a Bridge (or for non-Hue entities), the integration falls back seamlessly to Home Assistant states and built-in icon/colour defaults.
 
 ---
 
@@ -75,7 +79,18 @@ This integration **does not bundle** third-party frontend cards or icon packs. I
 2. Add `https://github.com/edmanning555/ha-hue-style-dashboard` as category **Integration**.
 3. Install **Hue-Style Lighting Dashboard** and restart Home Assistant.
 4. Go to **Settings → Devices & Services → + Add Integration** and search for **Hue-Style Lighting Dashboard**.
-5. Pick your dashboard URL path (default `hue-style`), sidebar title, icon, and options, then click **Submit**.
+5. Pick your dashboard key (default `hue-style`), sidebar title, icon, and options, then click **Submit**.
+6. Create the dashboard cleanly using the built-in **Dashboard Strategy** (nothing is ever overwritten):
+   - Go to **Settings → Dashboards → + Add Dashboard → New dashboard from scratch**.
+   - Open your new dashboard → **Edit** (pencil icon) → **⋮ → Raw configuration editor**.
+   - Replace the YAML with:
+
+```yaml
+strategy:
+  type: custom:hue-style
+```
+
+   - Save and exit edit mode. *(If you have multiple configured entries, add `url_path: your-key` under `strategy:`.)*
 
 ### Manual Installation
 1. Copy `custom_components/hue_style_dashboard` into your Home Assistant `/config/custom_components/` directory.
@@ -113,6 +128,7 @@ Because the card fetches its live config from the integration (`hue_style_dashbo
 Open **Settings → Devices & Services → Hue-Style Lighting Dashboard → Configure** to manage everything from the UI:
 
 - **Dashboard settings:** Title, icon, top-bar hiding, auto-sync, Hue Zones toggle, automatic non-Hue area light & sensor discovery, spacing, fonts, and optional YAML overrides file path.
+- **Pair local Hue Bridge (optional):** Pair with your Bridge using its physical link button to store this integration's own read-only API key (or unpair at any time).
 - **Manage extra lights, plugs, toggles & sensors in a room:** Attach any `light`, `switch`, `input_boolean`, `fan`, `binary_sensor`, or `sensor` entity to a room.
 - **Rename, re-icon, reorder, or hide a room:** Override display name, icon, Home screen sort order, or hide any Hue room, zone, or custom room.
 - **Rename or change icon for a light, plug, toggle, or sensor:** Customize individual entity labels and icons without editing YAML.
@@ -134,7 +150,7 @@ The integration creates a **Dashboard** device in **Settings → Devices & Servi
 | `hue_style_dashboard.sync_dashboard` | Manually re-discovers all rooms, lights, scenes, switches, sensors, and routines and updates the dashboard (supports optional response data). |
 | `hue_style_dashboard.toggle_room` | Smart toggle for a room group plus any attached `light.*` / `switch.*` / `input_boolean.*` / `fan.*` entities (turns all off if any is on, otherwise turns all on). |
 | `hue_style_dashboard.toggle_all` | Smart whole-home toggle across all discovered rooms, custom rooms, and extra entities. |
-| `hue_style_dashboard.set_scene_speed` | Sets the animation speed (`0.0`–`1.0`) of a Hue dynamic scene directly via CLIP v2. |
+| `hue_style_dashboard.set_scene_speed` | Sets the animation speed (`0.0`–`1.0`) of a Hue dynamic scene via the public `hue.activate_scene` action. |
 
 ---
 

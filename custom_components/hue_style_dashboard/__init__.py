@@ -14,19 +14,7 @@ import yaml
 
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.components.lovelace.const import (
-    CONF_ALLOW_SINGLE_WORD,
-    CONF_ICON,
-    CONF_REQUIRE_ADMIN,
-    CONF_SHOW_IN_SIDEBAR,
-    CONF_TITLE,
-    CONF_URL_PATH,
-    LOVELACE_DATA,
-)
-from homeassistant.components.lovelace.dashboard import (
-    DashboardsCollection,
-    LovelaceStorage,
-)
+from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import (
@@ -46,22 +34,19 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_AUTO_SYNC,
+    CONF_BRIDGE_API_KEY,
+    CONF_BRIDGE_HOST,
     CONF_HIDE_HEADER,
-    CONF_ICON as ENTRY_CONF_ICON,
     CONF_OVERRIDES_PATH,
-    CONF_TITLE as ENTRY_CONF_TITLE,
     CONF_URL_PATH as ENTRY_CONF_URL_PATH,
     DEFAULT_AUTO_SYNC,
     DEFAULT_HIDE_HEADER,
-    DEFAULT_ICON,
-    DEFAULT_TITLE,
     DEFAULT_URL_PATH,
     DOMAIN,
     HUE_ICONS_RESOURCE_KEY,
@@ -77,7 +62,7 @@ from .const import (
     SYNC_DEBOUNCE_SECONDS,
 )
 from .dashboard import HueDashboardBuilder
-from .hue_bridge import async_fetch_hue_bridge_metadata, resolve_hue_v2_resource
+from .hue_bridge import async_fetch_hue_bridge_metadata
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -185,22 +170,20 @@ async def _async_toggle_entities(hass: HomeAssistant, entities: list[str]) -> No
 
 
 async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
-    """Discover Hue entities and save the generated Lovelace dashboard."""
+    """Discover entities and refresh the generated dashboard config served to the strategy."""
     options = {**entry.data, **entry.options}
     url_path: str = options.get(ENTRY_CONF_URL_PATH, DEFAULT_URL_PATH)
-    title: str = options.get(ENTRY_CONF_TITLE, DEFAULT_TITLE)
-    icon: str = options.get(ENTRY_CONF_ICON, DEFAULT_ICON)
     overrides_path: str = options.get(CONF_OVERRIDES_PATH, "")
 
     overrides = await hass.async_add_executor_job(_load_overrides_file, overrides_path) if overrides_path else {}
 
-    lovelace_data = hass.data.get(LOVELACE_DATA)
-    if lovelace_data is None:
-        raise RuntimeError("Lovelace integration is not loaded")
-
     hide_header: bool = bool(options.get(CONF_HIDE_HEADER, DEFAULT_HIDE_HEADER))
     _missing, has_hue_icons = await _async_check_frontend_resources(hass, require_kiosk_mode=hide_header)
-    bridge_meta = await async_fetch_hue_bridge_metadata(hass)
+    bridge_meta = await async_fetch_hue_bridge_metadata(
+        hass,
+        bridge_host=options.get(CONF_BRIDGE_HOST),
+        bridge_api_key=options.get(CONF_BRIDGE_API_KEY),
+    )
 
     builder = HueDashboardBuilder(
         hass,
@@ -211,6 +194,9 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
     )
     config, summary = builder.build()
     domain_data = hass.data.setdefault(DOMAIN, {})
+    domain_data.setdefault("_dashboard_configs", {})[url_path] = config
+    domain_data.setdefault("_entry_url_paths", {})[entry.entry_id] = url_path
+
     entry_cards: dict[str, dict[str, dict[str, Any]]] = domain_data.setdefault("_entry_room_cards", {})
     entry_cards[entry.entry_id] = builder.room_cards
     merged_cards: dict[str, dict[str, Any]] = {}
@@ -230,6 +216,7 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
     domain_data["_room_directory"] = merged_dir
     domain_data["_room_cards_ver"] = int(domain_data.get("_room_cards_ver", 0)) + 1
     summary["hue_enriched"] = {
+        "paired_bridge": bool(options.get(CONF_BRIDGE_HOST) and options.get(CONF_BRIDGE_API_KEY)),
         "room_archetypes": len(bridge_meta.room_archetypes),
         "zone_archetypes": len(bridge_meta.zone_archetypes),
         "light_archetypes": len(bridge_meta.light_archetypes),
@@ -242,54 +229,13 @@ async def async_sync_entry(hass: HomeAssistant, entry: ConfigEntry) -> dict[str,
         "entertainment_areas": len(bridge_meta.entertainment_areas),
     }
 
-    if url_path not in lovelace_data.dashboards:
-        dashboards_collection = DashboardsCollection(hass)
-        await dashboards_collection.async_load()
-        existing_item = next(
-            (
-                item
-                for item in dashboards_collection.async_items()
-                if item.get(CONF_URL_PATH) == url_path
-            ),
-            None,
-        )
-        if existing_item is None:
-            existing_item = await dashboards_collection.async_create_item(
-                {
-                    CONF_ALLOW_SINGLE_WORD: True,
-                    CONF_ICON: icon,
-                    CONF_TITLE: title,
-                    CONF_URL_PATH: url_path,
-                    CONF_SHOW_IN_SIDEBAR: True,
-                    CONF_REQUIRE_ADMIN: False,
-                }
-            )
-            _LOGGER.info("Created Lovelace dashboard /%s (%s)", url_path, title)
-        lovelace_data.dashboards[url_path] = LovelaceStorage(hass, existing_item)
-
-    frontend.async_register_built_in_panel(
-        hass,
-        "lovelace",
-        frontend_url_path=url_path,
-        require_admin=False,
-        config={"mode": "storage"},
-        sidebar_title=title,
-        sidebar_icon=icon,
-        update=True,
-    )
-
-    dashboard = lovelace_data.dashboards.get(url_path)
-    if dashboard is None:
-        raise RuntimeError(f"Lovelace dashboard '{url_path}' not found after creation")
-
-    await dashboard.async_save(config)
     domain_data.setdefault("_last_sync", {})[entry.entry_id] = {
         "timestamp": dt_util.utcnow(),
         "summary": summary,
     }
     async_dispatcher_send(hass, f"{SIGNAL_DASHBOARD_SYNCED}_{entry.entry_id}")
     _LOGGER.info(
-        "Synced Hue-Style Lighting Dashboard /%s: %s rooms, %s lights, %s scenes, %s switches, %s automations",
+        "Refreshed Hue-Style Lighting Dashboard /%s: %s rooms, %s lights, %s scenes, %s switches, %s automations",
         url_path,
         summary["rooms"],
         summary["lights"],
@@ -357,24 +303,16 @@ def _register_services(hass: HomeAssistant) -> None:
         async def handle_set_scene_speed(call: ServiceCall) -> None:
             scene_entity: str = call.data["scene_entity"]
             speed: float = float(call.data["speed"])
-            target = resolve_hue_v2_resource(hass, scene_entity, resource_type="scene")
-            if target is None:
-                _LOGGER.warning("Cannot set scene speed: %s is not a Hue v2 scene", scene_entity)
-                return
-            host, api_key, _rtype, scene_uuid = target
-            session = async_get_clientsession(hass, verify_ssl=False)
-            url = f"https://{host}/clip/v2/resource/scene/{scene_uuid}"
-            try:
-                async with session.put(
-                    url,
-                    json={"speed": round(speed, 2)},
-                    headers={"hue-application-key": api_key},
-                    timeout=5,
-                ) as resp:
-                    if resp.status >= 300:
-                        _LOGGER.warning("Hue CLIP v2 set_scene_speed failed (%s) for %s", resp.status, scene_entity)
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("Hue CLIP v2 set_scene_speed error for %s: %s", scene_entity, err)
+            await hass.services.async_call(
+                "hue",
+                "activate_scene",
+                {
+                    "entity_id": scene_entity,
+                    "dynamic": True,
+                    "speed": max(0, min(100, round(speed * 100))),
+                },
+                blocking=False,
+            )
 
         hass.services.async_register(
             DOMAIN,
@@ -389,50 +327,33 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-async def _async_send_brightness_fast(
+async def _async_send_brightness(
     hass: HomeAssistant,
     entity_id: str,
     brightness_pct: int,
     transition_ms: int,
-    is_final: bool,
 ) -> None:
-    """Send brightness directly to Hue Bridge CLIP v2, falling back to light.turn_on."""
-    target = resolve_hue_v2_resource(hass, entity_id)
-    if target is not None:
-        host, api_key, resource_type, resource_id = target
-        state = hass.states.get(entity_id)
-        already_on = bool(state and state.state == "on")
-        payload: dict[str, Any] = {
-            "dimming": {"brightness": max(1.0, min(100.0, float(brightness_pct)))},
-            "dynamics": {"duration": max(0, int(transition_ms))},
-        }
-        if not already_on or is_final:
-            payload["on"] = {"on": True}
-        url = f"https://{host}/clip/v2/resource/{resource_type}/{resource_id}"
-        session = async_get_clientsession(hass, verify_ssl=False)
-        try:
-            async with session.put(
-                url,
-                json=payload,
-                headers={"hue-application-key": api_key},
-                timeout=3,
-            ) as resp:
-                if resp.status < 300:
-                    return
-                _LOGGER.debug("Hue CLIP v2 PUT %s returned %s", resource_id, resp.status)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Hue CLIP v2 direct PUT failed (%s); falling back to light.turn_on", err)
-
-    await hass.services.async_call(
-        "light",
-        "turn_on",
-        {
-            "entity_id": entity_id,
-            "brightness_pct": brightness_pct,
-            "transition": round(transition_ms / 1000.0, 2),
-        },
-        blocking=False,
-    )
+    """Send brightness via public Home Assistant light.turn_on action."""
+    service_data: dict[str, Any] = {
+        "entity_id": entity_id,
+        "brightness_pct": brightness_pct,
+    }
+    if transition_ms > 0:
+        service_data["transition"] = round(transition_ms / 1000.0, 2)
+    else:
+        service_data["transition"] = 0
+    try:
+        await asyncio.wait_for(
+            hass.services.async_call(
+                "light",
+                "turn_on",
+                service_data,
+                blocking=True,
+            ),
+            timeout=3.0,
+        )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Brightness update failed for %s: %s", entity_id, err)
 
 
 async def _async_brightness_worker(hass: HomeAssistant, entity_id: str) -> None:
@@ -440,18 +361,30 @@ async def _async_brightness_worker(hass: HomeAssistant, entity_id: str) -> None:
     domain_data = hass.data.setdefault(DOMAIN, {})
     pending: dict[str, tuple[int, int, bool]] = domain_data.setdefault("_brightness_pending", {})
     workers: dict[str, asyncio.Task[None]] = domain_data.setdefault("_brightness_workers", {})
+    wake_events: dict[str, asyncio.Event] = domain_data.setdefault("_brightness_wake", {})
+    wake = wake_events.setdefault(entity_id, asyncio.Event())
     try:
         while entity_id in pending:
-            pct, transition_ms, is_final = pending.pop(entity_id)
+            pct, transition_ms, _is_final = pending.pop(entity_id)
+            wake.clear()
             t0 = time.monotonic()
-            await _async_send_brightness_fast(hass, entity_id, pct, transition_ms, is_final)
+            await _async_send_brightness(hass, entity_id, pct, transition_ms)
             if entity_id in pending:
-                # Match Hue Bridge Zigbee grouped_light drain rate (~5/sec) so the Bridge ring buffer never replays wobbles.
+                # Skip remaining cooldown immediately when a final finger-release update is waiting.
+                if pending[entity_id][2]:
+                    continue
                 elapsed = time.monotonic() - t0
-                if elapsed < 0.20:
-                    await asyncio.sleep(0.20 - elapsed)
+                remaining = 0.15 - elapsed
+                if remaining > 0:
+                    try:
+                        await asyncio.wait_for(wake.wait(), timeout=remaining)
+                    except TimeoutError:
+                        pass
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.exception("Brightness worker crashed for %s: %s", entity_id, err)
     finally:
         workers.pop(entity_id, None)
+        wake_events.pop(entity_id, None)
 
 
 @websocket_api.websocket_command(
@@ -474,9 +407,14 @@ def ws_set_brightness(
     domain_data = hass.data.setdefault(DOMAIN, {})
     pending: dict[str, tuple[int, int, bool]] = domain_data.setdefault("_brightness_pending", {})
     workers: dict[str, asyncio.Task[None]] = domain_data.setdefault("_brightness_workers", {})
+    wake_events: dict[str, asyncio.Event] = domain_data.setdefault("_brightness_wake", {})
 
-    pending[entity_id] = (msg["brightness_pct"], msg["transition_ms"], msg["final"])
-    if entity_id not in workers:
+    is_final = bool(msg["final"])
+    pending[entity_id] = (msg["brightness_pct"], msg["transition_ms"], is_final)
+    if is_final and (wake := wake_events.get(entity_id)) is not None:
+        wake.set()
+    existing = workers.get(entity_id)
+    if existing is None or existing.done():
         workers[entity_id] = hass.async_create_task(_async_brightness_worker(hass, entity_id))
 
     connection.send_result(msg["id"], {"ok": True})
@@ -534,14 +472,44 @@ def ws_list_rooms(
     )
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/get_dashboard_config",
+        vol.Optional("url_path"): cv.string,
+    }
+)
+@callback
+def ws_get_dashboard_config(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return the dynamically generated Lovelace dashboard config for the custom strategy."""
+    domain_data = hass.data.get(DOMAIN, {})
+    configs: dict[str, dict[str, Any]] = domain_data.get("_dashboard_configs", {})
+    req_url = (msg.get("url_path") or "").strip()
+    config = configs.get(req_url) if req_url else None
+    if config is None and configs:
+        config = next(iter(configs.values()))
+    connection.send_result(
+        msg["id"],
+        {
+            "config": config,
+            "available": sorted(configs.keys()),
+            "version": int(domain_data.get("_room_cards_ver", 0)),
+        },
+    )
+
+
 async def _async_register_frontend_module(hass: HomeAssistant) -> None:
-    """Serve and register the built-in live brightness slider JS module and WS API once."""
+    """Serve and register the built-in JS module (slider, room card, strategy) and WS API once."""
     domain_data = hass.data.setdefault(DOMAIN, {})
     if domain_data.get("_frontend_registered"):
         return
     websocket_api.async_register_command(hass, ws_set_brightness)
     websocket_api.async_register_command(hass, ws_get_room_card)
     websocket_api.async_register_command(hass, ws_list_rooms)
+    websocket_api.async_register_command(hass, ws_get_dashboard_config)
     js_path = Path(__file__).parent / "frontend" / "hue-style-slider.js"
     await hass.http.async_register_static_paths(
         [StaticPathConfig(SLIDER_JS_URL, str(js_path), cache_headers=False)]
@@ -622,6 +590,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if cleanup is not None:
         cleanup()
 
+    removed_url = entries_data.get("_entry_url_paths", {}).pop(entry.entry_id, None)
+    if removed_url:
+        entries_data.get("_dashboard_configs", {}).pop(removed_url, None)
     entries_data.get("_entry_room_cards", {}).pop(entry.entry_id, None)
     entries_data.get("_entry_room_dirs", {}).pop(entry.entry_id, None)
     entries_data.get("_last_sync", {}).pop(entry.entry_id, None)
@@ -631,6 +602,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for task in workers.values():
             task.cancel()
         entries_data.pop("_brightness_pending", None)
+        entries_data.pop("_brightness_wake", None)
+        entries_data.pop("_dashboard_configs", None)
+        entries_data.pop("_entry_url_paths", None)
         entries_data.pop("_room_cards", None)
         entries_data.pop("_room_directory", None)
         entries_data.pop("_room_cards_ver", None)

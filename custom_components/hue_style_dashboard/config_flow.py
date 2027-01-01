@@ -16,6 +16,8 @@ from .const import (
     CONF_AUTO_INCLUDE_AREA_SENSORS,
     CONF_AUTO_SYNC,
     CONF_BODY_FONT,
+    CONF_BRIDGE_API_KEY,
+    CONF_BRIDGE_HOST,
     CONF_CUSTOM_ROOMS,
     CONF_ENTITY_CUSTOMIZATIONS,
     CONF_EXCLUDED_ENTITIES,
@@ -47,6 +49,7 @@ from .const import (
     DEFAULT_WORDMARK_FONT,
     DOMAIN,
 )
+from .hue_bridge import async_pair_hue_bridge
 from .palettes import slugify
 
 URL_PATH_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -192,6 +195,7 @@ class HueStyleOptionsFlow(OptionsFlow):
             step_id="init",
             menu_options=[
                 "general",
+                "hue_bridge",
                 "room_extras",
                 "room_customize",
                 "entity_customize",
@@ -217,6 +221,53 @@ class HueStyleOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="general",
             data_schema=_build_schema(current, include_url_path=False),
+        )
+
+    async def async_step_hue_bridge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Optionally pair with a local Hue Bridge using its physical link button."""
+        errors: dict[str, str] = {}
+        current_host = self.config_entry.options.get(CONF_BRIDGE_HOST) or ""
+        is_paired = bool(current_host and self.config_entry.options.get(CONF_BRIDGE_API_KEY))
+
+        if user_input is not None:
+            if is_paired and user_input.get("unpair"):
+                options = dict(self.config_entry.options)
+                options.pop(CONF_BRIDGE_HOST, None)
+                options.pop(CONF_BRIDGE_API_KEY, None)
+                return self.async_create_entry(title="", data=options)
+
+            host = (user_input.get(CONF_BRIDGE_HOST) or "").strip()
+            if not host:
+                errors[CONF_BRIDGE_HOST] = "invalid_bridge_host"
+            else:
+                api_key, err = await async_pair_hue_bridge(self.hass, host)
+                if err or not api_key:
+                    errors["base"] = err or "bridge_pairing_failed"
+                else:
+                    clean_host = host.removeprefix("https://").removeprefix("http://").rstrip("/")
+                    options = {
+                        **self.config_entry.options,
+                        CONF_BRIDGE_HOST: clean_host,
+                        CONF_BRIDGE_API_KEY: api_key,
+                    }
+                    return self.async_create_entry(title="", data=options)
+
+        fields: dict[Any, Any] = {
+            vol.Optional(
+                CONF_BRIDGE_HOST,
+                default=(user_input or {}).get(CONF_BRIDGE_HOST, current_host),
+            ): selector.TextSelector(),
+        }
+        if is_paired:
+            fields[vol.Optional("unpair", default=False)] = selector.BooleanSelector()
+
+        return self.async_show_form(
+            step_id="hue_bridge",
+            data_schema=vol.Schema(fields),
+            errors=errors,
+            description_placeholders={
+                "status": f"Paired with {current_host}" if is_paired else "Not paired (using Home Assistant defaults)"
+            },
         )
 
     async def async_step_room_extras(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
