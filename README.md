@@ -8,6 +8,18 @@ Install via HACS, add the integration from **Settings → Devices & Services**, 
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Home overview showing dynamic room gradients and ambient glow" width="260" />
+  <img src="docs/screenshots/room.png" alt="Room view showing scenes, individual lights, controls, and automations" width="260" />
+  <img src="docs/screenshots/switches.png" alt="Switches and sensors tab showing battery levels and timestamps" width="260" />
+</p>
+
+*Home overview, room view (with active dynamic scene), and switches/sensors tab.*
+
+---
+
 ## Features
 
 - **Zero-config UI setup & customization:** Add and customize everything via Home Assistant's UI (**Configure** menu) — no Long-Lived Access Tokens, `.env` files, `shell_command` glue, or required YAML files.
