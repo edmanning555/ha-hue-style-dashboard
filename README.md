@@ -10,13 +10,14 @@ Install via HACS, add the integration from **Settings → Devices & Services**, 
 
 ## Features
 
-- **Zero-config UI setup:** Add via Home Assistant's UI Config Flow (no Long-Lived Access Tokens, `.env` files, or `shell_command` glue).
-- **Live auto-sync:** Listens to Home Assistant's device, entity, and area registries (with a 15-second debounce) so newly added rooms, bulbs, scenes, switches, or routines appear automatically.
-- **Dynamic room & bulb gradients:** Continuous Kelvin colour-temperature ramp (`2000K`–`6500K`), multi-colour room gradients when bulbs in a room are set to different colours, and brightness-weighted shading.
+- **Zero-config UI setup & customization:** Add and customize everything via Home Assistant's UI (**Configure** menu) — no Long-Lived Access Tokens, `.env` files, `shell_command` glue, or required YAML files.
+- **Live auto-sync + device controls:** Listens to Home Assistant's device, entity, and area registries (with a 15-second debounce) and exposes a **Sync dashboard** button plus diagnostic status sensors (**Last synced**, **Discovered rooms**, **Discovered lights**) directly on the integration's device card.
+- **Reusable Room Card for any dashboard:** Includes `custom:hue-style-room-card` with a native Home Assistant visual editor (`getConfigElement`) so you can drop any auto-synced room, zone, or custom room card onto any other dashboard.
+- **Dynamic room & bulb gradients:** Concave brightness-weighted vertical gradients, shortest-arc OKLab multi-colour room gradients, adaptive dark/light text contrast, smooth cross-fade transitions, and a dynamic ambient backdrop glow on Home with scoped dark mode.
 - **Live-updating room dimmer sliders:** Built-in custom slider (`hue-style-brightness-slider`) with a direct local Hue Bridge CLIP v2 fast-path (`hue_style_dashboard/set_brightness`) and single-slot latest-value-wins pacing for smooth, real-time dimming while you drag (automatically falling back to `light.turn_on` for non-Hue lights).
-- **Scenes & dynamic animations:** 2-row horizontally scrollable `MY SCENES` carousel using real Hue scene colour palettes, live room-matched active tile gradients, `auto_dynamic` first-tap animation support, and Play/Stop controls (`hue.activate_scene`).
+- **Scenes & dynamic animations:** 2-row horizontally scrollable `MY SCENES` carousel using calibrated core scene discs + live Hue Bridge colour palettes, live room-matched active tile gradients, `auto_dynamic` first-tap animation support, and Play/Stop controls (`hue.activate_scene`).
+- **Non-Hue lights, plugs, sensors & custom rooms:** Automatically gathers non-Hue lights and room sensors (motion, contact, temperature, humidity, illuminance) in matching Home Assistant areas, with UI pickers to attach extra `light`/`switch`/`input_boolean`/`fan`/sensor entities to any room, create standalone custom (non-Hue) rooms, rename/re-icon/reorder/hide rooms & entities, or exclude unwanted entities from auto-discovery.
 - **Switch & battery cards:** Displays accessory icons, last-press timestamps, and colour-coded battery indicators across both room views and the dedicated `Switches` tab.
-- **Non-Hue smart plugs & lights:** Attach any non-Hue `switch.*` or `light.*` entity into a room via optional YAML overrides — built-in `hue_style_dashboard.toggle_room` and `hue_style_dashboard.toggle_all` services automatically keep room and whole-home switches in sync.
 - **Mobile-first layout:** Floating full-bleed room header with safe-area padding, frosted 3-tab bottom navigation (`HOME` · `AUTOMATIONS` · `SWITCHES`), and a top-left sidebar drawer toggle.
 
 ---
@@ -35,7 +36,7 @@ During initial setup, Home Assistant startup, and every automatic or manual dash
 | `GET /clip/v2/resource/entertainment_configuration` | Detects Hue Sync / Entertainment areas and shows a compact live `Sync active` banner on Home only while streaming. |
 | `PUT /clip/v2/resource/grouped_light/{id}` & `scene/{id}` | Powers the built-in `hue_style_dashboard/set_brightness` live-dimming fast-path (`200ms` latest-value-wins pacing) and the `hue_style_dashboard.set_scene_speed` service. |
 
-**Fallbacks & precedence:** Any explicit entries in your optional YAML overrides file always take priority over auto-discovered metadata. If a Bridge is unreachable or for non-Hue entities, the integration falls back seamlessly to Home Assistant states, built-in icon/colour defaults, and `light.turn_on`.
+**Fallbacks & precedence:** UI customizations (from **Configure**) take priority over optional YAML overrides, which in turn take priority over auto-discovered metadata. If a Bridge is unreachable or for non-Hue entities, the integration falls back seamlessly to Home Assistant states, built-in icon/colour defaults, and `light.turn_on`.
 
 ---
 
@@ -70,23 +71,67 @@ This integration **does not bundle** third-party frontend cards or icon packs. I
 
 ---
 
-## Services
+## Reusable Room Card (Use on Any Dashboard)
+
+Add any auto-synced Hue room, zone, or custom room card to **any** Home Assistant dashboard via **Add Card → Hue-Style Room Card** (includes a visual editor) or via YAML:
+
+```yaml
+type: custom:hue-style-room-card
+entity: light.lounge
+```
+
+Optional per-card overrides:
+
+```yaml
+type: custom:hue-style-room-card
+entity: light.lounge
+name: Living Room
+icon: mdi:sofa
+show_slider: true
+tap_action:
+  action: more-info
+```
+
+Because the card fetches its live config from the integration (`hue_style_dashboard/get_room_card`), any added lights, smart plugs, icons, or styling updates automatically flow through to every dashboard using it.
+
+---
+
+## Configuring in the UI
+
+Open **Settings → Devices & Services → Hue-Style Lighting Dashboard → Configure** to manage everything from the UI:
+
+- **Dashboard settings:** Title, icon, top-bar hiding, auto-sync, Hue Zones toggle, automatic non-Hue area light & sensor discovery, spacing, fonts, and optional YAML overrides file path.
+- **Manage extra lights, plugs, toggles & sensors in a room:** Attach any `light`, `switch`, `input_boolean`, `fan`, `binary_sensor`, or `sensor` entity to a room.
+- **Rename, re-icon, reorder, or hide a room:** Override display name, icon, Home screen sort order, or hide any Hue room, zone, or custom room.
+- **Rename or change icon for a light, plug, toggle, or sensor:** Customize individual entity labels and icons without editing YAML.
+- **Manage custom (non-Hue) rooms:** Build full Hue-style room cards and subviews for non-Hue areas (such as a garden, porch, or utility room).
+- **Exclude entities from automatic discovery:** Ignore specific non-Hue lights or sensors (such as device status LEDs) during area discovery.
+- **Home header toggle extras:** Attach extra entities to the top-right whole-home toggle.
+
+---
+
+## Device Entities & Services
+
+The integration creates a **Dashboard** device in **Settings → Devices & Services** with:
+- **Sync dashboard** (`button`) — triggers an immediate dashboard re-sync from the UI.
+- **Last synced** (`sensor`, diagnostic) — timestamp of the last sync with full discovery counts in attributes.
+- **Discovered rooms** & **Discovered lights** (`sensor`, diagnostic) — live room and light/toggle counts.
 
 | Service | Description |
 |---|---|
-| `hue_style_dashboard.sync_dashboard` | Manually re-discovers all rooms, lights, scenes, switches, and routines and updates the dashboard (supports optional response data). |
-| `hue_style_dashboard.toggle_room` | Smart toggle for a room group plus any attached extra `light.*` / `switch.*` entities (turns all off if any is on, otherwise turns all on). |
-| `hue_style_dashboard.toggle_all` | Smart whole-home toggle across all discovered rooms and extra entities. |
+| `hue_style_dashboard.sync_dashboard` | Manually re-discovers all rooms, lights, scenes, switches, sensors, and routines and updates the dashboard (supports optional response data). |
+| `hue_style_dashboard.toggle_room` | Smart toggle for a room group plus any attached `light.*` / `switch.*` / `input_boolean.*` / `fan.*` entities (turns all off if any is on, otherwise turns all on). |
+| `hue_style_dashboard.toggle_all` | Smart whole-home toggle across all discovered rooms, custom rooms, and extra entities. |
 | `hue_style_dashboard.set_scene_speed` | Sets the animation speed (`0.0`–`1.0`) of a Hue dynamic scene directly via CLIP v2. |
 
 ---
 
 ## Optional YAML Overrides
 
-Pure auto-discovery works without any YAML files. If you want custom room ordering, custom icons, extra non-Hue plugs inside a room, or custom routine subtitles:
+Everything common can now be configured directly in the UI. For advanced or version-controlled overrides (custom automation subtitles, custom toggle scripts, etc.):
 
 1. Copy [`config.example.yaml`](config.example.yaml) to `/config/hue_dashboard_config.yaml`.
-2. Open **Settings → Devices & Services → Hue-Style Lighting Dashboard → Configure** and enter `/config/hue_dashboard_config.yaml` in **Optional YAML overrides file path**.
+2. Open **Settings → Devices & Services → Hue-Style Lighting Dashboard → Configure → Dashboard settings** and enter `/config/hue_dashboard_config.yaml` in **Optional YAML overrides file path**.
 
 ---
 

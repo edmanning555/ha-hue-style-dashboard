@@ -486,7 +486,7 @@ def make_hue_gradient_js(member_entities: list[str] | None = None) -> str:
 
   if (!grad) {{
     const src = onMembers[0] || entity;
-    const isSwitch = entity && entity.entity_id.startsWith('switch.');
+    const isSwitch = entity && !entity.entity_id.startsWith('light.');
     const baseRgb = isSwitch
       ? [216, 213, 206]
       : (src && isCTEntity(src)
@@ -587,7 +587,7 @@ def make_room_fg_js(
 
 LIGHT_FG_JS = """[[[
   if (!entity || entity.state !== 'on') return '#ffffff';
-  const isSwitch = entity.entity_id.startsWith('switch.');
+  const isSwitch = !entity.entity_id.startsWith('light.');
   const rgb = entity.attributes.rgb_color || (isSwitch ? [216, 213, 206] : null);
   if (!rgb) return '#ffffff';
   const br = isSwitch ? 0.85 : (entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85);
@@ -599,7 +599,7 @@ LIGHT_FG_JS = """[[[
 
 LIGHT_SUB_FG_JS = """[[[
   if (!entity || entity.state !== 'on') return 'rgba(255,255,255,0.62)';
-  const isSwitch = entity.entity_id.startsWith('switch.');
+  const isSwitch = !entity.entity_id.startsWith('light.');
   const rgb = entity.attributes.rgb_color || (isSwitch ? [216, 213, 206] : null);
   if (!rgb) return 'rgba(255,255,255,0.78)';
   const br = isSwitch ? 0.85 : (entity.attributes.brightness != null ? entity.attributes.brightness / 255 : 0.85);

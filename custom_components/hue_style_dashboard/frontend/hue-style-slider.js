@@ -457,7 +457,7 @@ class HueStyleAmbientBg extends HTMLElement {
       if (!s || s.state !== "on") continue;
       let rgb = null;
       let br = 0.75;
-      if (id.startsWith("switch.")) {
+      if (!id.startsWith("light.")) {
         rgb = [216, 213, 206];
       } else {
         const a = s.attributes || {};
@@ -544,4 +544,438 @@ class HueStyleAmbientBg extends HTMLElement {
 
 if (!customElements.get("hue-style-ambient-bg")) {
   customElements.define("hue-style-ambient-bg", HueStyleAmbientBg);
+}
+
+/**
+ * Reusable Hue-style room card usable on ANY Home Assistant dashboard.
+ * Fetches the exact auto-synced room card config from the integration backend
+ * (hue_style_dashboard/get_room_card) so gradients, adaptive text, member
+ * lights, attached smart plugs, icons, and the live slider never go stale.
+ *
+ * Usage:
+ *   type: custom:hue-style-room-card
+ *   entity: light.lounge
+ *   # Optional overrides:
+ *   name: Living Room
+ *   icon: mdi:sofa
+ *   show_slider: true
+ *   navigation_path: /hue-style/lounge
+ *   tap_action:
+ *     action: more-info
+ *   hold_action:
+ *     action: toggle
+ *   margin_bottom: 0px
+ */
+class HueStyleRoomCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._card = null;
+    this._fetchSeq = 0;
+    this._fetching = false;
+    this._retryTimer = null;
+    this._retries = 0;
+    this._loadedEntity = null;
+    this._container = document.createElement("div");
+    this._container.style.cssText = "display:block;width:100%;";
+    const style = document.createElement("style");
+    style.textContent = ":host { display: block; width: 100%; }";
+    this.shadowRoot.appendChild(style);
+    this.shadowRoot.appendChild(this._container);
+  }
+
+  static getConfigElement() {
+    return document.createElement("hue-style-room-card-editor");
+  }
+
+  static getStubConfig(hass) {
+    if (hass && hass.states) {
+      const room = Object.values(hass.states).find(
+        (s) =>
+          s.entity_id.startsWith("light.") &&
+          s.attributes &&
+          s.attributes.is_hue_group &&
+          s.attributes.hue_type === "room"
+      );
+      if (room) {
+        return { entity: room.entity_id };
+      }
+    }
+    return { entity: "light.lounge" };
+  }
+
+  setConfig(config) {
+    if (!config || !config.entity) {
+      throw new Error("hue-style-room-card requires an 'entity' (e.g. light.lounge)");
+    }
+    const prevEntity = this._config ? this._config.entity : null;
+    this._config = { ...config };
+    this._retries = 0;
+    if (this._retryTimer) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+    if (prevEntity !== this._config.entity || !this._card) {
+      this._card = null;
+      this._loadedEntity = null;
+      this._renderPlaceholder();
+    }
+    if (this._hass) {
+      this._loadCard();
+    }
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._card) {
+      this._card.hass = hass;
+    }
+    if (this._config && !this._card && !this._fetching && this._loadedEntity !== this._config.entity && !this._retryTimer) {
+      this._loadCard();
+    }
+  }
+
+  connectedCallback() {
+    if (this._config && this._hass && !this._card && !this._fetching) {
+      this._loadCard();
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._retryTimer) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+  }
+
+  getCardSize() {
+    return this._config && this._config.show_slider === false ? 1 : 2;
+  }
+
+  getGridOptions() {
+    const compact = this._config && this._config.show_slider === false;
+    return {
+      columns: 12,
+      min_columns: 6,
+      rows: compact ? 1 : 2,
+      min_rows: compact ? 1 : 2,
+    };
+  }
+
+  _renderPlaceholder() {
+    const h = this._config && this._config.show_slider === false ? 70 : 98;
+    this._container.innerHTML = `<div style="height:${h}px;border-radius:10px;background:linear-gradient(180deg,#3c3a37 0%,#343230 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.06),0 2px 6px rgba(0,0,0,0.30);"></div>`;
+  }
+
+  _renderError(message) {
+    this._container.innerHTML = `<div style="padding:14px 16px;border-radius:10px;background:#2c2d30;color:rgba(255,255,255,0.85);font-size:12.5px;line-height:1.4;border:1px solid rgba(255,255,255,0.10);">${message}</div>`;
+  }
+
+  _applyStyleEntry(list, prop, value) {
+    if (!Array.isArray(list)) return;
+    const idx = list.findIndex((item) => item && Object.prototype.hasOwnProperty.call(item, prop));
+    if (idx >= 0) {
+      list[idx] = { [prop]: value };
+    } else {
+      list.push({ [prop]: value });
+    }
+  }
+
+  _applyOverrides(baseCard) {
+    const cfg = JSON.parse(JSON.stringify(baseCard));
+    const ov = this._config || {};
+
+    if (ov.name !== undefined) cfg.name = ov.name;
+    if (ov.icon !== undefined) cfg.icon = ov.icon;
+    if (ov.tap_action !== undefined) {
+      cfg.tap_action = ov.tap_action;
+    } else if (ov.navigation_path !== undefined) {
+      cfg.tap_action = { action: "navigate", navigation_path: ov.navigation_path };
+    }
+    if (ov.hold_action !== undefined) cfg.hold_action = ov.hold_action;
+
+    cfg.styles = cfg.styles || {};
+    cfg.styles.card = cfg.styles.card || [];
+    this._applyStyleEntry(
+      cfg.styles.card,
+      "margin-bottom",
+      ov.margin_bottom !== undefined ? ov.margin_bottom : "0px"
+    );
+
+    if (ov.show_slider === false) {
+      if (cfg.custom_fields) {
+        delete cfg.custom_fields.slider;
+      }
+      cfg.styles.grid = cfg.styles.grid || [];
+      this._applyStyleEntry(cfg.styles.grid, "grid-template-areas", '"i n toggle"');
+      this._applyStyleEntry(cfg.styles.grid, "grid-template-rows", "38px");
+      this._applyStyleEntry(cfg.styles.grid, "row-gap", "0px");
+      this._applyStyleEntry(cfg.styles.card, "padding", "16px 14px");
+    }
+
+    return cfg;
+  }
+
+  async _loadCard() {
+    if (!this._hass || !this._config) return;
+    const seq = ++this._fetchSeq;
+    const entityId = this._config.entity;
+    this._fetching = true;
+
+    try {
+      const resp = await this._hass.callWS({
+        type: "hue_style_dashboard/get_room_card",
+        entity_id: entityId,
+      });
+      if (seq !== this._fetchSeq) return;
+
+      if (!resp || !resp.card) {
+        // Retry briefly right after HA startup while the initial dashboard sync completes.
+        if (this._retries < 4) {
+          this._retries += 1;
+          const delay = 800 * this._retries;
+          this._retryTimer = setTimeout(() => {
+            this._retryTimer = null;
+            this._loadCard();
+          }, delay);
+          return;
+        }
+        const avail = resp && Array.isArray(resp.available) && resp.available.length
+          ? `<br><span style="opacity:0.65;">Available: ${resp.available.join(", ")}</span>`
+          : "";
+        this._loadedEntity = entityId;
+        this._renderError(`Room <code>${entityId}</code> was not found in Hue-Style Lighting Dashboard.${avail}`);
+        return;
+      }
+
+      const finalCfg = this._applyOverrides(resp.card);
+      const helpers = await window.loadCardHelpers();
+      if (seq !== this._fetchSeq) return;
+
+      const cardEl = helpers.createCardElement(finalCfg);
+      cardEl.hass = this._hass;
+      this._container.innerHTML = "";
+      this._container.appendChild(cardEl);
+      this._card = cardEl;
+      this._loadedEntity = entityId;
+    } catch (err) {
+      if (seq !== this._fetchSeq) return;
+      this._loadedEntity = entityId;
+      this._renderError(`Failed to load Hue-Style room card for <code>${entityId}</code>: ${err && err.message ? err.message : err}`);
+    } finally {
+      if (seq === this._fetchSeq) {
+        this._fetching = false;
+      }
+    }
+  }
+}
+
+if (!customElements.get("hue-style-room-card")) {
+  customElements.define("hue-style-room-card", HueStyleRoomCard);
+}
+
+/**
+ * Native Home Assistant visual editor for custom:hue-style-room-card.
+ * Uses HA's built-in <ha-form> populated with live rooms from hue_style_dashboard/list_rooms.
+ */
+class HueStyleRoomCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._rooms = null;
+    this._loadingRooms = false;
+    this._form = null;
+    this._lastConfigKey = "";
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._lastConfigKey = JSON.stringify(this._config);
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) {
+      this._form.hass = hass;
+    }
+    if (hass && this._rooms === null && !this._loadingRooms) {
+      this._fetchRooms();
+    }
+  }
+
+  async _fetchRooms() {
+    if (!this._hass) return;
+    this._loadingRooms = true;
+    try {
+      const resp = await this._hass.callWS({ type: "hue_style_dashboard/list_rooms" });
+      if (resp && Array.isArray(resp.rooms) && resp.rooms.length) {
+        this._rooms = resp.rooms.map((r) => ({ value: r.entity, label: r.name }));
+      }
+    } catch (_err) {
+      // Fallback to Hue room light groups if WS is temporarily unavailable.
+    }
+    if (!this._rooms && this._hass && this._hass.states) {
+      this._rooms = Object.values(this._hass.states)
+        .filter((s) => s.entity_id.startsWith("light.") && s.attributes && s.attributes.is_hue_group)
+        .sort((a, b) => String(a.attributes.friendly_name || a.entity_id).localeCompare(String(b.attributes.friendly_name || b.entity_id)))
+        .map((s) => ({ value: s.entity_id, label: String(s.attributes.friendly_name || s.entity_id) }));
+    }
+    if (!this._rooms) {
+      this._rooms = [];
+    }
+    this._loadingRooms = false;
+    this._render();
+  }
+
+  _tapModeFromConfig(cfg) {
+    if (cfg.navigation_path) return "navigate";
+    const ta = cfg.tap_action;
+    if (!ta) return "default";
+    if (ta.action === "more-info") return "more-info";
+    if (ta.action === "toggle") return "toggle";
+    if (ta.action === "none") return "none";
+    if (ta.action === "navigate") return "navigate";
+    return "default";
+  }
+
+  _formData() {
+    const cfg = this._config || {};
+    const tapMode = this._tapModeFromConfig(cfg);
+    const navPath = cfg.navigation_path || (cfg.tap_action && cfg.tap_action.action === "navigate" ? cfg.tap_action.navigation_path : "") || "";
+    return {
+      entity: cfg.entity || "",
+      name: cfg.name || "",
+      icon: cfg.icon || "",
+      show_slider: cfg.show_slider !== false,
+      tap_mode: tapMode,
+      navigation_path: navPath,
+    };
+  }
+
+  _formSchema(tapMode) {
+    const options = [...(this._rooms || [])];
+    const currentEntity = this._config && this._config.entity;
+    if (currentEntity && !options.some((o) => o.value === currentEntity)) {
+      options.unshift({ value: currentEntity, label: currentEntity });
+    }
+    const schema = [
+      {
+        name: "entity",
+        required: true,
+        selector: options.length
+          ? { select: { options, mode: "dropdown", custom_value: true } }
+          : { entity: { domain: "light" } },
+      },
+      { name: "name", selector: { text: {} } },
+      { name: "icon", selector: { icon: {} } },
+      { name: "show_slider", selector: { boolean: {} } },
+      {
+        name: "tap_mode",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "default", label: "Open Hue-Style room view (default)" },
+              { value: "more-info", label: "Open Home Assistant more-info dialog" },
+              { value: "toggle", label: "Toggle room on / off" },
+              { value: "navigate", label: "Navigate to custom path" },
+              { value: "none", label: "No action" },
+            ],
+          },
+        },
+      },
+    ];
+    if (tapMode === "navigate") {
+      schema.push({ name: "navigation_path", selector: { text: {} } });
+    }
+    return schema;
+  }
+
+  _computeLabel(schema) {
+    const labels = {
+      entity: "Room",
+      name: "Custom name (optional)",
+      icon: "Custom icon (optional)",
+      show_slider: "Show brightness slider",
+      tap_mode: "Tap action",
+      navigation_path: "Navigation path (e.g. /hue-style/lounge)",
+    };
+    return labels[schema.name] || schema.name;
+  }
+
+  _onValueChanged(ev) {
+    ev.stopPropagation();
+    const val = (ev.detail && ev.detail.value) || {};
+    const next = { ...this._config, type: this._config.type || "custom:hue-style-room-card" };
+
+    if (val.entity) next.entity = val.entity;
+    if (val.name && String(val.name).trim()) next.name = String(val.name).trim();
+    else delete next.name;
+
+    if (val.icon && String(val.icon).trim()) next.icon = String(val.icon).trim();
+    else delete next.icon;
+
+    if (val.show_slider === false) next.show_slider = false;
+    else delete next.show_slider;
+
+    delete next.navigation_path;
+    const mode = val.tap_mode || "default";
+    if (mode === "default") {
+      delete next.tap_action;
+    } else if (mode === "more-info") {
+      next.tap_action = { action: "more-info" };
+    } else if (mode === "toggle") {
+      next.tap_action = { action: "toggle" };
+    } else if (mode === "none") {
+      next.tap_action = { action: "none" };
+    } else if (mode === "navigate") {
+      const p = (val.navigation_path || "").trim();
+      if (p) {
+        next.tap_action = { action: "navigate", navigation_path: p };
+      } else {
+        next.tap_action = { action: "navigate", navigation_path: "/hue-style/home" };
+      }
+    }
+
+    const key = JSON.stringify(next);
+    if (key === this._lastConfigKey) return;
+    this._config = next;
+    this._lastConfigKey = key;
+    this._render();
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: next }, bubbles: true, composed: true }));
+  }
+
+  _render() {
+    if (!this._form) {
+      this.shadowRoot.innerHTML = `<style>:host { display: block; }</style>`;
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => this._computeLabel(s);
+      this._form.addEventListener("value-changed", (e) => this._onValueChanged(e));
+      this.shadowRoot.appendChild(this._form);
+    }
+    const data = this._formData();
+    if (this._hass) this._form.hass = this._hass;
+    this._form.schema = this._formSchema(data.tap_mode);
+    this._form.data = data;
+  }
+}
+
+if (!customElements.get("hue-style-room-card-editor")) {
+  customElements.define("hue-style-room-card-editor", HueStyleRoomCardEditor);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "hue-style-room-card")) {
+  window.customCards.push({
+    type: "hue-style-room-card",
+    name: "Hue-Style Room Card",
+    description:
+      "Reusable Hue-style room card (gradient, adaptive text, toggle & live slider) auto-synced from Hue-Style Lighting Dashboard.",
+    preview: true,
+  });
 }

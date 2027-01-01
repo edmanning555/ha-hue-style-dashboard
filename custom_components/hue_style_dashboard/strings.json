@@ -11,6 +11,8 @@
           "hide_header": "Hide Home Assistant top bar (requires external kiosk-mode card)",
           "auto_sync": "Auto-sync when devices, entities, or areas change",
           "show_zones": "Show Hue Zones section on Home screen",
+          "auto_include_area_lights": "Automatically include non-Hue lights in the same Home Assistant area",
+          "auto_include_area_sensors": "Automatically include non-Hue room sensors (motion, contact, climate) from the same area",
           "status_bar_min_px": "Mobile status bar clearance (px)",
           "room_top_spacer_px": "Room header spacer height (px)",
           "overrides_path": "Optional YAML overrides file path (e.g. /config/hue_dashboard_config.yaml)",
@@ -30,20 +32,124 @@
     "step": {
       "init": {
         "title": "Configure Hue-Style Lighting Dashboard",
-        "description": "Update dashboard appearance, spacing, auto-sync, or optional YAML overrides file. Saving immediately re-syncs the dashboard.",
+        "description": "Choose what you want to configure. Changes immediately re-sync the dashboard.",
+        "menu_options": {
+          "general": "Dashboard settings (title, spacing, auto-sync & area discovery)",
+          "room_extras": "Manage extra lights, plugs, toggles & sensors in a room",
+          "room_customize": "Rename, re-icon, reorder, or hide a room",
+          "entity_customize": "Rename or change icon for a light, plug, toggle, or sensor",
+          "custom_rooms": "Manage custom (non-Hue) rooms",
+          "exclusions": "Exclude entities from automatic area discovery",
+          "home_toggle": "Manage extra entities for the Home header toggle"
+        }
+      },
+      "general": {
+        "title": "Dashboard settings",
+        "description": "Update dashboard appearance, spacing, auto-sync, automatic area discovery, or optional YAML overrides file.",
         "data": {
           "title": "[%key:component::hue_style_dashboard::config::step::user::data::title%]",
           "icon": "[%key:component::hue_style_dashboard::config::step::user::data::icon%]",
           "hide_header": "[%key:component::hue_style_dashboard::config::step::user::data::hide_header%]",
           "auto_sync": "[%key:component::hue_style_dashboard::config::step::user::data::auto_sync%]",
           "show_zones": "[%key:component::hue_style_dashboard::config::step::user::data::show_zones%]",
+          "auto_include_area_lights": "[%key:component::hue_style_dashboard::config::step::user::data::auto_include_area_lights%]",
+          "auto_include_area_sensors": "[%key:component::hue_style_dashboard::config::step::user::data::auto_include_area_sensors%]",
           "status_bar_min_px": "[%key:component::hue_style_dashboard::config::step::user::data::status_bar_min_px%]",
           "room_top_spacer_px": "[%key:component::hue_style_dashboard::config::step::user::data::room_top_spacer_px%]",
           "overrides_path": "[%key:component::hue_style_dashboard::config::step::user::data::overrides_path%]",
           "wordmark_font": "[%key:component::hue_style_dashboard::config::step::user::data::wordmark_font%]",
           "body_font": "[%key:component::hue_style_dashboard::config::step::user::data::body_font%]"
         }
+      },
+      "room_extras": {
+        "title": "Manage room lights, toggles & sensors",
+        "description": "Pick a room to add or remove non-Hue lights, smart plugs, switches, toggles, or room sensors.",
+        "data": {
+          "room_entity": "Room"
+        }
+      },
+      "room_extras_edit": {
+        "title": "Extra entities for {room_name}",
+        "description": "Select extra lights, plugs, switches, fans, or booleans to show in {room_name} (and include in its toggle & Home header toggle), plus any extra motion/contact/climate sensors to show under Controls.",
+        "data": {
+          "entities": "Extra lights, plugs & toggles",
+          "sensors": "Extra room sensors (Controls row)"
+        }
+      },
+      "room_customize": {
+        "title": "Customize, reorder, or hide a room",
+        "description": "Pick any Hue room, custom room, or zone to override its name, icon, sort order, or visibility.",
+        "data": {
+          "room_entity": "Room"
+        }
+      },
+      "room_customize_edit": {
+        "title": "Customize {room_name}",
+        "description": "Leave fields blank to use automatic Hue defaults. Lower sort order numbers appear higher on the Home screen.",
+        "data": {
+          "name": "Custom display name (optional)",
+          "icon": "Custom icon (optional)",
+          "order": "Sort order (1 = top, optional)",
+          "hidden": "Hide this room from the dashboard",
+          "reset": "Reset all custom overrides for this room"
+        }
+      },
+      "entity_customize": {
+        "title": "Rename or re-icon an entity",
+        "description": "Pick any light, smart plug, switch, toggle, or sensor to override its label or icon on the dashboard.",
+        "data": {
+          "entity_id": "Entity"
+        }
+      },
+      "entity_customize_edit": {
+        "title": "Customize {entity_name}",
+        "description": "Leave fields blank to keep the automatic name or icon from Home Assistant / Hue Bridge.",
+        "data": {
+          "name": "Custom display name (optional)",
+          "icon": "Custom icon (optional)",
+          "reset": "Reset overrides for this entity"
+        }
+      },
+      "custom_rooms": {
+        "title": "Manage custom (non-Hue) rooms",
+        "description": "Create a Hue-style room card and subview for non-Hue areas (such as a garden, porch, or utility room), or edit an existing custom room.",
+        "data": {
+          "custom_room": "Action"
+        }
+      },
+      "custom_room_edit": {
+        "title": "Custom room",
+        "description": "Give the room a name and select its lights, smart plugs, switches, or toggles (and/or link a Home Assistant area to auto-gather lights and sensors).",
+        "data": {
+          "name": "Room name",
+          "icon": "Room icon (optional)",
+          "area_id": "Linked Home Assistant area (optional)",
+          "entities": "Lights, plugs & toggles in this room",
+          "include_in_home_toggle": "Include in the Home header all-on/off toggle",
+          "delete_room": "Delete this custom room"
+        }
+      },
+      "exclusions": {
+        "title": "Exclude entities from automatic discovery",
+        "description": "Select any non-Hue lights or sensors (for example device status LEDs) that should never be automatically gathered from Home Assistant areas.",
+        "data": {
+          "excluded_entities": "Excluded lights & sensors"
+        }
+      },
+      "home_toggle": {
+        "title": "Home header toggle extras",
+        "description": "Select any additional lights, plugs, or toggles (for example outdoor lights not inside a room) that the top-right Home toggle should turn on and off.",
+        "data": {
+          "home_extra_entities": "Extra entities for Home toggle"
+        }
       }
+    },
+    "error": {
+      "invalid_room_name": "Please enter a name for the custom room.",
+      "room_needs_entities_or_area": "Select at least one entity or link a Home Assistant area."
+    },
+    "abort": {
+      "no_hue_rooms": "No Hue or custom rooms were found in Home Assistant."
     }
   },
   "issues": {
