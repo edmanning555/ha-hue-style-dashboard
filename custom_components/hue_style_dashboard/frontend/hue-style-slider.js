@@ -82,6 +82,9 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._value = 0;
     this._lastSentPct = null;
     this._lastSendTime = 0;
+    this._lastMovePct = null;
+    this._lastMoveTime = 0;
+    this._dragVelocity = 0;
     this._throttleTimer = null;
     this._ignoreExternalUntil = 0;
     this._sawOnSinceSend = false;
@@ -118,8 +121,8 @@ class HueStyleBrightnessSlider extends HTMLElement {
     }
     this._config = {
       ...config,
-      throttle_ms: 100,
-      transition_ms: 0,
+      throttle_ms: 120,
+      transition_ms: 300,
     };
     this._renderFromState();
   }
@@ -195,15 +198,17 @@ class HueStyleBrightnessSlider extends HTMLElement {
 
   _send(pct, isFinal = false) {
     if (!this._hass || !this._config) return;
-    if (!isFinal && this._lastSentPct !== null && Math.abs(pct - this._lastSentPct) < 1) {
+    // Adaptive deadband: ignore small jitter on slow drags (2%) and mid-whip noise on fast drags (6%).
+    const deadband = this._dragVelocity >= 120 ? 6 : 2;
+    if (!isFinal && this._lastSentPct !== null && Math.abs(pct - this._lastSentPct) < deadband) {
       return;
     }
     this._lastSentPct = pct;
     this._lastSendTime = Date.now();
-    this._ignoreExternalUntil = Date.now() + 1000;
+    this._ignoreExternalUntil = Date.now() + 1400;
     this._sawOnSinceSend = false;
 
-    const transitionMs = isFinal ? 80 : 0;
+    const transitionMs = isFinal ? 200 : this._config.transition_ms;
     if (typeof this._hass.callWS === "function") {
       this._hass
         .callWS({
@@ -254,6 +259,9 @@ class HueStyleBrightnessSlider extends HTMLElement {
     this._pointerId = e.pointerId;
     this.classList.add("dragging");
     this._lastSentPct = null;
+    this._lastMovePct = null;
+    this._lastMoveTime = Date.now();
+    this._dragVelocity = 0;
     try {
       this._hitArea.setPointerCapture(e.pointerId);
     } catch (_) {}
@@ -300,6 +308,14 @@ class HueStyleBrightnessSlider extends HTMLElement {
     e.stopPropagation();
     e.preventDefault();
     const pct = this._pctFromEvent(e);
+    const now = Date.now();
+    if (this._lastMovePct !== null && now > this._lastMoveTime) {
+      const dt = (now - this._lastMoveTime) / 1000;
+      const instVel = Math.abs(pct - this._lastMovePct) / dt;
+      this._dragVelocity = this._dragVelocity * 0.5 + instVel * 0.5;
+    }
+    this._lastMovePct = pct;
+    this._lastMoveTime = now;
     this._applyVisual(pct / 100, true);
     this._scheduleSend(pct);
   }

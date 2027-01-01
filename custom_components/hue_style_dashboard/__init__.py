@@ -337,11 +337,8 @@ async def _async_send_brightness(
     service_data: dict[str, Any] = {
         "entity_id": entity_id,
         "brightness_pct": brightness_pct,
+        "transition": round(transition_ms / 1000.0, 2) if transition_ms > 0 else 0,
     }
-    if transition_ms > 0:
-        service_data["transition"] = round(transition_ms / 1000.0, 2)
-    else:
-        service_data["transition"] = 0
     try:
         await asyncio.wait_for(
             hass.services.async_call(
@@ -357,34 +354,32 @@ async def _async_send_brightness(
 
 
 async def _async_brightness_worker(hass: HomeAssistant, entity_id: str) -> None:
-    """Single-slot latest-value-wins worker so rapid drags never build a Bridge queue."""
+    """Single-slot latest-value-wins worker with cross-worker cooldown so drags never flood the Bridge."""
     domain_data = hass.data.setdefault(DOMAIN, {})
     pending: dict[str, tuple[int, int, bool]] = domain_data.setdefault("_brightness_pending", {})
     workers: dict[str, asyncio.Task[None]] = domain_data.setdefault("_brightness_workers", {})
-    wake_events: dict[str, asyncio.Event] = domain_data.setdefault("_brightness_wake", {})
-    wake = wake_events.setdefault(entity_id, asyncio.Event())
+    last_sent: dict[str, float] = domain_data.setdefault("_brightness_last_sent", {})
+    last_pct: dict[str, int] = domain_data.setdefault("_brightness_last_pct", {})
     try:
         while entity_id in pending:
-            pct, transition_ms, _is_final = pending.pop(entity_id)
-            wake.clear()
-            t0 = time.monotonic()
+            # Enforce minimum 350ms gap between consecutive Bridge calls (real grouped_light Zigbee drain rate).
+            wait_s = 0.35 - (time.monotonic() - last_sent.get(entity_id, 0.0))
+            if wait_s > 0:
+                await asyncio.sleep(wait_s)
+            if entity_id not in pending:
+                break
+            pct, transition_ms, is_final = pending.pop(entity_id)
+            state = hass.states.get(entity_id)
+            already_on = bool(state and state.state == "on")
+            if not is_final and already_on and last_pct.get(entity_id) == pct:
+                continue
+            last_sent[entity_id] = time.monotonic()
+            last_pct[entity_id] = pct
             await _async_send_brightness(hass, entity_id, pct, transition_ms)
-            if entity_id in pending:
-                # Skip remaining cooldown immediately when a final finger-release update is waiting.
-                if pending[entity_id][2]:
-                    continue
-                elapsed = time.monotonic() - t0
-                remaining = 0.15 - elapsed
-                if remaining > 0:
-                    try:
-                        await asyncio.wait_for(wake.wait(), timeout=remaining)
-                    except TimeoutError:
-                        pass
     except Exception as err:  # noqa: BLE001
         _LOGGER.exception("Brightness worker crashed for %s: %s", entity_id, err)
     finally:
         workers.pop(entity_id, None)
-        wake_events.pop(entity_id, None)
 
 
 @websocket_api.websocket_command(
@@ -407,12 +402,8 @@ def ws_set_brightness(
     domain_data = hass.data.setdefault(DOMAIN, {})
     pending: dict[str, tuple[int, int, bool]] = domain_data.setdefault("_brightness_pending", {})
     workers: dict[str, asyncio.Task[None]] = domain_data.setdefault("_brightness_workers", {})
-    wake_events: dict[str, asyncio.Event] = domain_data.setdefault("_brightness_wake", {})
 
-    is_final = bool(msg["final"])
-    pending[entity_id] = (msg["brightness_pct"], msg["transition_ms"], is_final)
-    if is_final and (wake := wake_events.get(entity_id)) is not None:
-        wake.set()
+    pending[entity_id] = (msg["brightness_pct"], msg["transition_ms"], bool(msg["final"]))
     existing = workers.get(entity_id)
     if existing is None or existing.done():
         workers[entity_id] = hass.async_create_task(_async_brightness_worker(hass, entity_id))
@@ -602,7 +593,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for task in workers.values():
             task.cancel()
         entries_data.pop("_brightness_pending", None)
-        entries_data.pop("_brightness_wake", None)
+        entries_data.pop("_brightness_last_sent", None)
+        entries_data.pop("_brightness_last_pct", None)
         entries_data.pop("_dashboard_configs", None)
         entries_data.pop("_entry_url_paths", None)
         entries_data.pop("_room_cards", None)
